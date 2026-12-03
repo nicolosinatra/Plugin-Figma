@@ -148,7 +148,11 @@ function makeInstance(base: any, family: string, psFamily: string, style: string
 // ---------------------------------------------------------------------------
 // Font Type 3 di Figma
 // ---------------------------------------------------------------------------
-interface T3Glyph { code: number; w: number; ink: [number, number, number, number] | null; uni: string; area?: number }
+interface T3Glyph {
+  code: number; w: number; ink: [number, number, number, number] | null; uni: string; area?: number;
+  /** ink dichiarato da Figma (d1): il bordo superiore è solo un limite massimo */
+  topLoose?: boolean;
+}
 interface T3Font { fmx: number; fmy: number; widths: Map<number, number>; glyphs: Map<number, T3Glyph> }
 
 function lookup(doc: PDFDocument, o: PDFObject | undefined) {
@@ -242,11 +246,14 @@ function analyzeType3(doc: PDFDocument, f: PDFDict): T3Font | null {
         const v = args.map((a) => (a.t === 'num' ? a.v : NaN));
         if (op.v === 'd1' && v.length >= 6) {
           w = v[0] * m[0];
-          if (v[4] > v[2] && v[5] > v[3]) ink = [v[2] * m[0], v[3] * m[3], v[4] * m[0], v[5] * m[3]];
+          // Figma scrive come quarto valore l'altezza del disegno (con un margine), non il bordo
+          // superiore: per i glifi sopra la linea di base (’ ' - °) risulta minore del bordo inferiore
+          const top = Math.max(v[5], v[3] + v[5]);
+          if (v[4] > v[2] && top > v[3]) ink = [v[2] * m[0], v[3] * m[3], v[4] * m[0], top * m[3]];
         } else if (op.v === 'd0' && v.length >= 2) w = v[0] * m[0];
       });
     }
-    glyphs.set(code, { code, w, ink, uni: s });
+    glyphs.set(code, { code, w, ink, uni: s, topLoose: true });
   }
   return { fmx: m[0], fmy: m[3], widths, glyphs };
 }
@@ -355,7 +362,8 @@ function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): { score: number; 
   if (Math.abs(dx) > MAX_SHIFT) return NO_MATCH;
   const db = Math.max(
     Math.abs(l - dx), Math.abs(r - dx),
-    Math.abs(b.minY / upm - g.ink[1]), Math.abs(b.maxY / upm - g.ink[3]),
+    Math.abs(b.minY / upm - g.ink[1]),
+    g.topLoose ? Math.max(0, b.maxY / upm - g.ink[3]) : Math.abs(b.maxY / upm - g.ink[3]),
   );
   if (db > 0.012) return NO_MATCH;
   // stesso disegno ⇒ stessa area d'inchiostro (un peso diverso ne cambia l'area anche a parità di larghezza)
@@ -973,33 +981,56 @@ class Rewriter {
       }
     }
 
+    // misura la forma di un insieme di sottotracciati nello spazio del glifo
+    const measure = (g: GlyphInst, subs: SubPath[]) => {
+      const u = emptyBox();
+      for (const s of subs) { addPt(u, s.box.x0, s.box.y0); addPt(u, s.box.x1, s.box.y1); }
+      // bordi orizzontali e linea di base devono coincidere; l'altezza dichiarata da Figma
+      // è spesso approssimata per eccesso, quindi in alto basta che il disegno stia dentro
+      const tol = g.em * 0.03 + 0.05;
+      const b = g.box!;
+      const geomOk = Math.abs(u.x0 - b.x0) <= tol && Math.abs(u.x1 - b.x1) <= tol && Math.abs(u.y0 - b.y0) <= tol
+        && u.y1 <= b.y1 + tol && u.y1 > b.y0;
+      const trm = this.trmOf(g);
+      const inv = trm && invert(trm);
+      if (!geomOk || !inv) return null;
+      const gb = boxOf(inv, u.x0, u.y0, u.x1, u.y1);
+      const measured: [number, number, number, number] = [gb.x0, gb.y0, gb.x1, gb.y1];
+      let area: number | undefined;
+      const contours = subs.filter((s) => s.acc).map((s) => s.acc!.done());
+      const det = Math.abs(trm![0] * trm![3] - trm![1] * trm![2]);
+      if (contours.length === subs.length && det > 0) area = netArea(contours) / det;
+      return { measured, cands: this.matcher.matches({ ...g.g, ink: measured, area, topLoose: false }) };
+    };
+    // Altri disegni possono cadere nel riquadro di un glifo (la sottolineatura dei link, che Figma
+    // interrompe attorno alle discendenti, o forme decorative sovrapposte al testo): se l'insieme
+    // completo non corrisponde si prova con un solo blocco e togliendo fino a due sottotracciati.
+    // Quelli esclusi restano disegnati; la forma rimasta deve comunque coincidere col glifo del font.
+    const subsets = function* (subs: SubPath[]): Generator<SubPath[]> {
+      yield subs;
+      const n = subs.length;
+      if (n < 2 || n > 8) return;
+      for (let i = 0; i < n; i++) yield subs.filter((_, k) => k !== i);
+      if (n < 3) return;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) yield subs.filter((_, k) => k !== i && k !== j);
+    };
+
     for (const g of inked) {
       const blocks = new Set(g.subs.map((s) => subBlock.get(s)!));
       let measured: [number, number, number, number] | null = null;
-      let area: number | undefined;
-      if (g.subs.length && blocks.size === 1) {
-        const u = emptyBox();
-        for (const s of g.subs) { addPt(u, s.box.x0, s.box.y0); addPt(u, s.box.x1, s.box.y1); }
-        // bordi orizzontali e linea di base devono coincidere; l'altezza dichiarata da Figma
-        // è spesso approssimata per eccesso, quindi in alto basta che il disegno stia dentro
-        const tol = g.em * 0.03 + 0.05;
-        const b = g.box!;
-        const geomOk = Math.abs(u.x0 - b.x0) <= tol && Math.abs(u.x1 - b.x1) <= tol && Math.abs(u.y0 - b.y0) <= tol
-          && u.y1 <= b.y1 + tol && u.y1 > b.y0;
-        const trm = this.trmOf(g);
-        const inv = trm && invert(trm);
-        if (geomOk && inv) {
-          const gb = boxOf(inv, u.x0, u.y0, u.x1, u.y1);
-          measured = [gb.x0, gb.y0, gb.x1, gb.y1];
-          const contours = g.subs.filter((s) => s.acc).map((s) => s.acc!.done());
-          const det = Math.abs(trm![0] * trm![3] - trm![1] * trm![2]);
-          if (contours.length === g.subs.length && det > 0) area = netArea(contours) / det;
+      let chosen: SubPath[] = [];
+      const groups = [...blocks].map((blk) => g.subs.filter((s) => subBlock.get(s) === blk)).sort((a, b) => b.length - a.length);
+      search: for (const group of groups) {
+        for (const subs of subsets(group)) {
+          const r = measure(g, subs);
+          if (r && !measured) measured = r.measured;
+          if (r?.cands.length) { measured = r.measured; g.cands = r.cands; chosen = subs; break search; }
         }
       }
-      if (measured) g.cands = this.matcher.matches({ ...g.g, ink: measured, area });
-      if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, w: g.g.w, measured, blocks: blocks.size, subs: g.subs.length, m: g.cands.map((x) => x.lf.key) }));
-      if (measured && g.cands.length) g.block = [...blocks][0];
-      else { for (const s of g.subs) s.owner = null; g.subs = []; }
+      if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, w: g.g.w, measured, blocks: blocks.size, subs: g.subs.length, used: chosen.length, m: g.cands.map((x) => x.lf.key) }));
+      for (const s of g.subs) if (!chosen.includes(s)) s.owner = null;
+      g.subs = chosen;
+      if (chosen.length) g.block = subBlock.get(chosen[0])!;
     }
 
     // Coerenza: un font è accettato in una riga solo se più glifi lo confermano.

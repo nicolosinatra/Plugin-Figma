@@ -1,0 +1,896 @@
+/**
+ * Sostituzione del testo "a tracciati" di Figma con testo reale e font incorporati.
+ *
+ * Figma scrive i testi nel PDF in due livelli:
+ *  1. i glifi disegnati come tracciati vettoriali riempiti (quello che si vede);
+ *  2. un livello di testo invisibile con un font Type 3 dai glifi vuoti ("FigmaGlyphs"),
+ *     che contiene solo larghezza e ingombro di ogni glifo (serve a selezione e ricerca).
+ *
+ * Qui, per ogni glifo invisibile, si cerca il glifo corrispondente nei font forniti
+ * (stessa larghezza e stesso ingombro), si individuano i tracciati che lo disegnano,
+ * si rimuovono e al loro posto si scrive testo reale con il font incorporato (subset),
+ * nelle stesse identiche posizioni e con lo stesso colore.
+ */
+import fontkit from '@pdf-lib/fontkit';
+import type { Font, Glyph, Subset } from '@pdf-lib/fontkit';
+import {
+  PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream,
+} from 'pdf-lib';
+import { addPt, Box, boxOf, emptyBox, fmtNum, IDENTITY, interpret, invert, Mat, mul, pdfLiteral, Tok } from './content';
+
+const N = (s: string) => PDFName.of(s);
+
+// ---------------------------------------------------------------------------
+// Font forniti dall'utente
+// ---------------------------------------------------------------------------
+export interface LoadedFont {
+  key: string; // postscript name
+  family: string;
+  style: string;
+  font: Font;
+  isCFF: boolean;
+  variable: boolean;
+  /** File OpenType completo (necessario per incorporare i font CFF senza sottoinsieme) */
+  sfnt: Uint8Array | null;
+}
+
+function fontName(f: any, ...keys: string[]): string | null {
+  for (const k of keys) {
+    try {
+      const v = f.getName?.(k);
+      if (v) return String(v);
+    } catch { /* ignora */ }
+  }
+  return null;
+}
+
+/** Legge un file .otf/.ttf/.ttc/.woff/.woff2 (una collezione restituisce più font) */
+export function loadFonts(bytes: Uint8Array): LoadedFont[] {
+  const parsed: any = fontkit.create(bytes);
+  const list: any[] = parsed.fonts ?? [parsed];
+  const isSfnt = (bytes[0] === 0x4f && bytes[1] === 0x54 && bytes[2] === 0x54 && bytes[3] === 0x4f) // 'OTTO'
+    || (bytes[0] === 0 && bytes[1] === 1 && bytes[2] === 0 && bytes[3] === 0);
+  const out: LoadedFont[] = [];
+  for (const f of list) {
+    if (!f || typeof f.glyphForCodePoint !== 'function') continue;
+    const isCFF = !!f.cff || !!f['CFF '];
+    // i font CFF vengono incorporati interi: serve il file .otf originale
+    if (isCFF && (!isSfnt || list.length > 1)) throw new Error('Font OpenType/CFF: usa il file .otf (non .woff/.woff2/.ttc)');
+    if (!isCFF) f.createSubset().includeGlyph(Math.min(1, f.numGlyphs - 1));
+    out.push({
+      key: f.postscriptName || `${f.familyName}-${f.subfamilyName}`,
+      family: fontName(f, 'preferredFamily') || f.familyName || '?',
+      style: fontName(f, 'preferredSubfamily') || f.subfamilyName || 'Regular',
+      font: f,
+      isCFF,
+      variable: Object.keys(f.variationAxes ?? {}).length > 0,
+      sfnt: isCFF ? bytes : null,
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Font Type 3 di Figma
+// ---------------------------------------------------------------------------
+interface T3Glyph { code: number; w: number; ink: [number, number, number, number] | null; uni: string }
+interface T3Font { fmx: number; fmy: number; widths: Map<number, number>; glyphs: Map<number, T3Glyph> }
+
+function lookup(doc: PDFDocument, o: PDFObject | undefined) {
+  return o instanceof PDFRef ? doc.context.lookup(o) : o;
+}
+const numOf = (doc: PDFDocument, o: PDFObject | undefined) => {
+  const v = lookup(doc, o);
+  return v instanceof PDFNumber ? v.asNumber() : undefined;
+};
+
+function streamBytes(s: PDFObject | undefined): Uint8Array | null {
+  try {
+    if (s instanceof PDFRawStream) return decodePDFRawStream(s).decode();
+    if (s instanceof PDFStream) return (s as any).getUnencodedContents?.() ?? s.getContents();
+  } catch { /* non decodificabile */ }
+  return null;
+}
+
+const latin1 = (b: Uint8Array) => {
+  let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return s;
+};
+
+function utf16Hex(hex: string) {
+  const codes: number[] = [];
+  for (let i = 0; i + 4 <= hex.length; i += 4) codes.push(parseInt(hex.slice(i, i + 4), 16));
+  return String.fromCharCode(...codes);
+}
+
+function parseToUnicode(text: string): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+    for (const m of block[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>/g)) map.set(parseInt(m[1], 16), utf16Hex(m[2]));
+  }
+  for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+    for (const m of block[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F]*>|\[[^\]]*\])/g)) {
+      const lo = parseInt(m[1], 16), hi = parseInt(m[2], 16);
+      if (m[3].startsWith('[')) {
+        const dsts = [...m[3].matchAll(/<([0-9a-fA-F]*)>/g)].map((x) => utf16Hex(x[1]));
+        for (let c = lo; c <= hi && c - lo < dsts.length; c++) map.set(c, dsts[c - lo]);
+      } else {
+        const base = m[3].slice(1, -1);
+        const head = base.slice(0, -4), last = parseInt(base.slice(-4), 16);
+        for (let c = lo; c <= hi; c++) map.set(c, utf16Hex(head + (last + c - lo).toString(16).padStart(4, '0')));
+      }
+    }
+  }
+  return map;
+}
+
+function analyzeType3(doc: PDFDocument, f: PDFDict): T3Font | null {
+  const fm = lookup(doc, f.get(N('FontMatrix')));
+  if (!(fm instanceof PDFArray) || fm.size() !== 6) return null;
+  const m = fm.asArray().map((x) => numOf(doc, x) ?? 0);
+  if (Math.abs(m[1]) > 1e-9 || Math.abs(m[2]) > 1e-9 || m[0] <= 0 || m[3] <= 0) return null;
+
+  const widths = new Map<number, number>();
+  const first = numOf(doc, f.get(N('FirstChar'))) ?? 0;
+  const wArr = lookup(doc, f.get(N('Widths')));
+  if (wArr instanceof PDFArray) wArr.asArray().forEach((w, i) => widths.set(first + i, (numOf(doc, w) ?? 0) * m[0]));
+
+  // codice -> nome glifo
+  const names = new Map<number, string>();
+  const enc = lookup(doc, f.get(N('Encoding')));
+  const diffs = enc instanceof PDFDict ? lookup(doc, enc.get(N('Differences'))) : undefined;
+  if (diffs instanceof PDFArray) {
+    let code = 0;
+    for (const x of diffs.asArray()) {
+      const v = lookup(doc, x);
+      if (v instanceof PDFNumber) code = v.asNumber();
+      else if (v instanceof PDFName) names.set(code++, v.decodeText());
+    }
+  }
+  const procs = lookup(doc, f.get(N('CharProcs')));
+  const tu = streamBytes(lookup(doc, f.get(N('ToUnicode'))));
+  const uni = tu ? parseToUnicode(latin1(tu)) : new Map<number, string>();
+
+  const glyphs = new Map<number, T3Glyph>();
+  for (const [code, name] of names) {
+    const s = uni.get(code);
+    if (s === undefined) continue;
+    let ink: T3Glyph['ink'] = null;
+    let w = widths.get(code) ?? 0;
+    const proc = procs instanceof PDFDict ? streamBytes(lookup(doc, procs.get(N(name)))) : null;
+    if (proc) {
+      let done = false;
+      interpret(proc, (op, args) => {
+        if (done) return;
+        done = true;
+        const v = args.map((a) => (a.t === 'num' ? a.v : NaN));
+        if (op.v === 'd1' && v.length >= 6) {
+          w = v[0] * m[0];
+          if (v[4] > v[2] && v[5] > v[3]) ink = [v[2] * m[0], v[3] * m[3], v[4] * m[0], v[5] * m[3]];
+        } else if (op.v === 'd0' && v.length >= 2) w = v[0] * m[0];
+      });
+    }
+    glyphs.set(code, { code, w, ink, uni: s });
+  }
+  return { fmx: m[0], fmy: m[3], widths, glyphs };
+}
+
+// ---------------------------------------------------------------------------
+// Abbinamento glifo Type 3 -> glifo del font reale
+// ---------------------------------------------------------------------------
+interface Match { lf: LoadedFont; gid: number; score: number }
+
+const FEATURE_TRIES = ['tnum', 'lnum', 'pnum', 'onum', 'case', 'smcp', 'c2sc', 'zero', 'salt',
+  'ss01', 'ss02', 'ss03', 'ss04', 'ss05', 'ss06', 'ss07', 'ss08', 'ss09', 'ss10', 'sups', 'subs'];
+
+function variantsOf(uni: string): string[] {
+  const clean = uni.replace(/[\u2028\u2029\r\n\t]/g, '');
+  const base = clean || uni.slice(0, 1);
+  const set = new Set<string>([base, base.toUpperCase(), base.toLowerCase()]);
+  const first = [...base][0];
+  if (first) { set.add(first); set.add(first.toUpperCase()); set.add(first.toLowerCase()); }
+  if (base === ' ' || uni.includes('\u2028')) set.add(' ');
+  return [...set].filter(Boolean);
+}
+
+function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): number {
+  const upm = lf.font.unitsPerEm;
+  const dw = Math.abs(glyph.advanceWidth / upm - g.w);
+  if (dw > 0.003) return Infinity;
+  const b = glyph.bbox;
+  const hasInk = Number.isFinite(b.minX) && b.maxX > b.minX && b.maxY > b.minY;
+  if (!g.ink) return hasInk ? Infinity : dw * 4;
+  if (!hasInk) return Infinity;
+  const db = Math.max(
+    Math.abs(b.minX / upm - g.ink[0]), Math.abs(b.minY / upm - g.ink[1]),
+    Math.abs(b.maxX / upm - g.ink[2]), Math.abs(b.maxY / upm - g.ink[3]),
+  );
+  return db > 0.012 ? Infinity : dw * 4 + db;
+}
+
+/** Glifi candidati di un font per un carattere: forma base, maiuscolo/minuscolo e varianti OpenType */
+function glyphCandidates(lf: LoadedFont, uni: string, withFeatures: boolean): Glyph[] {
+  const out = new Map<number, Glyph>();
+  const add = (gl: Glyph | null | undefined) => { if (gl && gl.id !== 0 && !out.has(gl.id)) out.set(gl.id, gl); };
+  for (const v of variantsOf(uni)) {
+    const cps = [...v];
+    try {
+      if (!withFeatures) {
+        if (cps.length === 1) add(lf.font.glyphForCodePoint(cps[0].codePointAt(0)!));
+        const run = lf.font.layout(v);
+        if (run.glyphs.length === 1) add(run.glyphs[0]);
+      } else {
+        for (const feat of FEATURE_TRIES) {
+          const run = lf.font.layout(v, [feat]);
+          if (run.glyphs.length === 1) add(run.glyphs[0]);
+        }
+      }
+    } catch { /* glifo non disponibile */ }
+  }
+  return [...out.values()];
+}
+
+/** Solo per i test */
+export const FORCE = { on: false, debug: 0, dump: 0, all: false };
+
+class Matcher {
+  private base = new Map<string, Glyph[]>();
+  private feat = new Map<string, Glyph[]>();
+  constructor(private fonts: LoadedFont[]) {}
+
+  private cands(lf: LoadedFont, uni: string, withFeatures: boolean) {
+    const cache = withFeatures ? this.feat : this.base;
+    const key = `${lf.key}|${uni}`;
+    let c = cache.get(key);
+    if (!c) { c = glyphCandidates(lf, uni, withFeatures); cache.set(key, c); }
+    return c;
+  }
+
+  matches(g: T3Glyph): Match[] {
+    if (FORCE.on) { // solo per i test: abbina per carattere ignorando le metriche
+      const lf = this.fonts[0];
+      const gl = lf.font.glyphForCodePoint((g.uni.replace(/[\u2028\u2029]/g, '') || ' ').codePointAt(0)!);
+      return gl && gl.id ? [{ lf, gid: gl.id, score: 0 }] : [];
+    }
+    const r: Match[] = [];
+    for (const lf of this.fonts) {
+      let best: Match | null = null;
+      for (const withFeatures of [false, true]) {
+        for (const gl of this.cands(lf, g.uni, withFeatures)) {
+          const sc = scoreGlyph(g, lf, gl);
+          if (sc < (best?.score ?? Infinity)) best = { lf, gid: gl.id, score: sc };
+        }
+        if (best) break;
+      }
+      if (best) r.push(best);
+    }
+    return r.sort((a, b) => a.score - b.score);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Font incorporati (Type0 / Identity-H)
+// ---------------------------------------------------------------------------
+class EmbeddedFont {
+  ref: PDFRef;
+  subset: Subset | null;
+  gidMap = new Map<number, number>();
+  widths = new Map<number, number>(); // nuovo gid -> larghezza (1/1000 em)
+  unicode = new Map<number, string>();
+  constructor(doc: PDFDocument, public lf: LoadedFont) {
+    this.ref = doc.context.nextRef();
+    // TrueType: sottoinsieme (affidabile). CFF: font intero, CID = indice del glifo
+    this.subset = lf.isCFF ? null : lf.font.createSubset();
+  }
+  use(gid: number, uni: string) {
+    let id = this.gidMap.get(gid);
+    if (id === undefined) {
+      id = this.subset ? this.subset.includeGlyph(gid) : gid;
+      this.gidMap.set(gid, id);
+      const glyph = this.lf.font.getGlyph(gid);
+      this.widths.set(id, Math.round((glyph.advanceWidth * 1000) / this.lf.font.unitsPerEm * 1000) / 1000);
+    }
+    // per il testo copiato si preferisce il carattere "naturale" del glifo (es. N per un testo in maiuscolo)
+    const clean = uni.replace(/[\u2028\u2029]/g, '') || ' ';
+    let natural: string | null = null;
+    for (const v of new Set([clean, clean.toUpperCase(), clean.toLowerCase()])) {
+      const cps = [...v];
+      if (cps.length === 1 && this.lf.font.glyphForCodePoint(cps[0].codePointAt(0)!)?.id === gid) { natural = v; break; }
+    }
+    if (natural) this.unicode.set(id, natural);
+    else if (!this.unicode.has(id)) this.unicode.set(id, clean);
+    return id;
+  }
+  width(id: number) {
+    return this.widths.get(id) ?? 0;
+  }
+
+  async write(doc: PDFDocument) {
+    const ctx = doc.context;
+    const subset = this.subset;
+    const bytes = !subset ? this.lf.sfnt! : await new Promise<Uint8Array>((resolve, reject) => {
+      const parts: Uint8Array[] = [];
+      try {
+        subset.encodeStream()
+          .on('data', (d) => parts.push(d))
+          .on('end', () => {
+            const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+            let o = 0;
+            for (const p of parts) { out.set(p, o); o += p.length; }
+            resolve(out);
+          });
+      } catch (e) { reject(e); }
+    });
+    const f = this.lf.font;
+    const scale = 1000 / f.unitsPerEm;
+    const tag = Array.from({ length: 6 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
+    const psName = (f.postscriptName || this.lf.key).replace(/[^\x21-\x7e]|[()<>[\]{}/%#]/g, '');
+    const baseName = subset ? `${tag}+${psName}` : psName;
+
+    const fileRef = ctx.register(this.lf.isCFF
+      ? ctx.flateStream(bytes, { Subtype: 'OpenType' })
+      : ctx.flateStream(bytes, { Length1: bytes.length }));
+    const italic = f.italicAngle !== 0;
+    const descriptor = ctx.register(ctx.obj({
+      Type: 'FontDescriptor',
+      FontName: baseName,
+      Flags: 4 | (italic ? 64 : 0) | ((f as any).post?.isFixedPitch ? 1 : 0),
+      FontBBox: [f.bbox.minX * scale, f.bbox.minY * scale, f.bbox.maxX * scale, f.bbox.maxY * scale].map(Math.round),
+      ItalicAngle: f.italicAngle,
+      Ascent: Math.round(f.ascent * scale),
+      Descent: Math.round(f.descent * scale),
+      CapHeight: Math.round((f.capHeight || f.ascent) * scale),
+      XHeight: Math.round(((f as any).xHeight || 0) * scale),
+      StemV: 80,
+      [this.lf.isCFF ? 'FontFile3' : 'FontFile2']: fileRef,
+    }));
+
+    const ids = [...this.widths.keys()].sort((a, b) => a - b);
+    const W: (number | number[])[] = [];
+    for (let i = 0; i < ids.length;) {
+      let j = i;
+      while (j + 1 < ids.length && ids[j + 1] === ids[j] + 1) j++;
+      W.push(ids[i], ids.slice(i, j + 1).map((id) => this.widths.get(id)!));
+      i = j + 1;
+    }
+    const cid = ctx.register(ctx.obj({
+      Type: 'Font',
+      Subtype: this.lf.isCFF ? 'CIDFontType0' : 'CIDFontType2',
+      BaseFont: baseName,
+      CIDSystemInfo: { Registry: PDFString.of('Adobe'), Ordering: PDFString.of('Identity'), Supplement: 0 },
+      FontDescriptor: descriptor,
+      DW: 0,
+      W,
+      ...(this.lf.isCFF ? {} : { CIDToGIDMap: 'Identity' }),
+    }));
+
+    const hex4 = (n: number) => n.toString(16).padStart(4, '0');
+    const entries = [...this.unicode.entries()].map(([id, u]) => {
+      let h = '';
+      for (let i = 0; i < u.length; i++) h += hex4(u.charCodeAt(i));
+      return `<${hex4(id)}> <${h}>`;
+    });
+    let cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n'
+      + '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n'
+      + '/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n';
+    for (let i = 0; i < entries.length; i += 100) {
+      const chunk = entries.slice(i, i + 100);
+      cmap += `${chunk.length} beginbfchar\n${chunk.join('\n')}\nendbfchar\n`;
+    }
+    cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+    const toUnicode = ctx.register(ctx.flateStream(cmap));
+
+    ctx.assign(this.ref, ctx.obj({
+      Type: 'Font',
+      Subtype: 'Type0',
+      BaseFont: baseName,
+      Encoding: 'Identity-H',
+      DescendantFonts: [cid],
+      ToUnicode: toUnicode,
+    }));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Analisi e riscrittura di un content stream
+// ---------------------------------------------------------------------------
+interface GlyphInst {
+  op: ShowOp;
+  code: number;
+  g: T3Glyph;
+  acc: number; // spostamento (spazio testo) dall'inizio dell'operatore
+  adv: number; // spostamento di questo glifo
+  box: Box | null;
+  em: number;
+  match: Match | null;
+  subs: SubPath[];
+  block: Block | null;
+  replaced: boolean;
+  cands: Match[];
+}
+interface ShowOp {
+  si: number; // indice del flusso (pagina o Form XObject)
+  s: number; e: number;
+  items: ({ n: number } | { glyph: GlyphInst })[];
+  tm0: Mat; ctm: Mat;
+  tfs: number; th: number; ts: number; tc: number; tw: number;
+  fontRes: string;
+  replaceable: boolean;
+}
+interface SubPath { s: number; e: number; box: Box; owner: GlyphInst | null }
+interface Block { si: number; pathS: number; fillS: number; fillE: number; ctm: Mat; subs: SubPath[] }
+
+export interface FontReport {
+  replaced: number;
+  kept: number;
+  used: Map<string, number>; // "Famiglia Stile" -> caratteri
+}
+
+function textOf(arr: Tok): Tok[] {
+  return arr.t === 'arr' ? arr.v : [];
+}
+
+interface StreamInfo { bytes: Uint8Array; res: PDFDict; ref: PDFRef | null }
+
+/**
+ * Interpreta un flusso (pagina o Form) entrando nei Form XObject usati una sola volta:
+ * Figma mette spesso i tracciati visibili dentro gruppi di trasparenza, mentre il testo
+ * invisibile resta nella pagina.
+ */
+class Rewriter {
+  ops: ShowOp[] = [];
+  glyphs: GlyphInst[] = [];
+  blocks: Block[] = [];
+  streams: StreamInfo[] = [];
+
+  constructor(
+    private doc: PDFDocument,
+    private t3For: (res: PDFDict | undefined) => Map<string, T3Font>,
+    private matcher: Matcher,
+    private expandable: (ref: PDFRef) => boolean,
+  ) {}
+
+  parse(bytes: Uint8Array, res: PDFDict, ref: PDFRef | null, base: Mat = IDENTITY, depth = 0) {
+    const si = this.streams.length;
+    this.streams.push({ bytes, res, ref });
+    const t3ByRes = this.t3For(res);
+    const xobjs = lookup(this.doc, res.get(N('XObject')));
+
+    type GS = { ctm: Mat; font: string; tfs: number; tc: number; tw: number; th: number; tl: number; ts: number };
+    let gs: GS = { ctm: base, font: '', tfs: 0, tc: 0, tw: 0, th: 1, tl: 0, ts: 0 };
+    const stack: GS[] = [];
+    let tm: Mat = IDENTITY, tlm: Mat = IDENTITY, tmKnown = true;
+    let path: SubPath[] = [];
+    let cur: SubPath | null = null;
+    let pathS = -1;
+
+    const pt = (x: number, y: number): [number, number] => [x * gs.ctm[0] + y * gs.ctm[2] + gs.ctm[4], x * gs.ctm[1] + y * gs.ctm[3] + gs.ctm[5]];
+    const nums = (args: Tok[]) => args.map((a) => (a.t === 'num' ? a.v : NaN));
+    const td = (x: number, y: number) => { tlm = mul([1, 0, 0, 1, x, y], tlm); tm = tlm; tmKnown = true; };
+
+    interpret(bytes, (op, args) => {
+      const start = args.length ? args[0].s : op.s;
+      const v = nums(args);
+      switch (op.v) {
+        case 'q': stack.push({ ...gs }); break;
+        case 'Q': gs = stack.pop() ?? gs; break;
+        case 'cm': if (v.length === 6 && v.every(Number.isFinite)) gs.ctm = mul(v as Mat, gs.ctm); break;
+        case 'Do': {
+          const last = args[args.length - 1];
+          if (depth > 6 || !last || last.t !== 'name' || !(xobjs instanceof PDFDict)) break;
+          const xref = xobjs.get(N(last.v));
+          const x = lookup(this.doc, xref);
+          if (!(xref instanceof PDFRef) || !(x instanceof PDFStream) || x.dict.get(N('Subtype')) !== N('Form') || !this.expandable(xref)) break;
+          const fres = lookup(this.doc, x.dict.get(N('Resources')));
+          const fbytes = streamBytes(x);
+          if (!(fres instanceof PDFDict) || !fbytes) break;
+          const m = lookup(this.doc, x.dict.get(N('Matrix')));
+          const fm: Mat = m instanceof PDFArray && m.size() === 6 ? (m.asArray().map((q) => numOf(this.doc, q) ?? 0) as Mat) : IDENTITY;
+          this.parse(fbytes, fres, xref, mul(fm, gs.ctm), depth + 1);
+          break;
+        }
+        // --- tracciati ---
+        case 'm':
+          if (pathS < 0) pathS = start;
+          cur = { s: start, e: op.e, box: emptyBox(), owner: null };
+          path.push(cur);
+          addPt(cur.box, ...pt(v[0], v[1]));
+          break;
+        case 'l': case 'c': case 'v': case 'y':
+          if (!cur) { if (pathS < 0) pathS = start; cur = { s: start, e: op.e, box: emptyBox(), owner: null }; path.push(cur); }
+          for (let k = 0; k + 1 < v.length; k += 2) addPt(cur.box, ...pt(v[k], v[k + 1]));
+          cur.e = op.e;
+          break;
+        case 'h': if (cur) cur.e = op.e; break;
+        case 're': {
+          if (pathS < 0) pathS = start;
+          const r: SubPath = { s: start, e: op.e, box: emptyBox(), owner: null };
+          for (const [x, y] of [[v[0], v[1]], [v[0] + v[2], v[1]], [v[0], v[1] + v[3]], [v[0] + v[2], v[1] + v[3]]]) addPt(r.box, ...pt(x, y));
+          path.push(r);
+          cur = null;
+          break;
+        }
+        case 'f': case 'F': case 'f*':
+          if (path.length) this.blocks.push({ si, pathS, fillS: op.s, fillE: op.e, ctm: gs.ctm, subs: path });
+          path = []; cur = null; pathS = -1;
+          break;
+        case 'n': case 'S': case 's': case 'B': case 'B*': case 'b': case 'b*':
+          path = []; cur = null; pathS = -1;
+          break;
+        // --- testo ---
+        case 'BT': tm = tlm = IDENTITY; tmKnown = true; break;
+        case 'Tf': if (args.length >= 2 && args[0].t === 'name') { gs.font = args[0].v; gs.tfs = v[1]; } break;
+        case 'Tc': gs.tc = v[0]; break;
+        case 'Tw': gs.tw = v[0]; break;
+        case 'Tz': gs.th = v[0] / 100; break;
+        case 'TL': gs.tl = v[0]; break;
+        case 'Ts': gs.ts = v[0]; break;
+        case 'Td': td(v[0], v[1]); break;
+        case 'TD': gs.tl = -v[1]; td(v[0], v[1]); break;
+        case 'Tm': if (v.length === 6) { tm = tlm = v as Mat; tmKnown = true; } break;
+        case 'T*': td(0, -gs.tl); break;
+        case 'Tj': case 'TJ': case "'": case '"': {
+          if (op.v === "'" || op.v === '"') {
+            if (op.v === '"') { gs.tw = v[0]; gs.tc = v[1]; }
+            td(0, -gs.tl);
+          }
+          const t3 = t3ByRes.get(gs.font);
+          const last = args[args.length - 1];
+          if (!t3 || !last) { tmKnown = false; break; }
+          const elems: Tok[] = op.v === 'TJ' ? textOf(last) : [last];
+          const so: ShowOp = {
+            si, s: start, e: op.e, items: [], tm0: tm, ctm: gs.ctm,
+            tfs: gs.tfs, th: gs.th, ts: gs.ts, tc: gs.tc, tw: gs.tw, fontRes: gs.font,
+            replaceable: tmKnown && (op.v === 'Tj' || op.v === 'TJ') && gs.tfs !== 0 && gs.th !== 0,
+          };
+          let acc = 0;
+          const tbase = mul(tm, gs.ctm);
+          for (const el of elems) {
+            if (el.t === 'num') { so.items.push({ n: el.v }); acc -= (el.v / 1000) * gs.tfs * gs.th; continue; }
+            if (el.t !== 'str') continue;
+            for (const code of el.v) {
+              const g = t3.glyphs.get(code);
+              const w0 = g?.w ?? t3.widths.get(code) ?? 0;
+              const adv = (w0 * gs.tfs + gs.tc + (code === 32 ? gs.tw : 0)) * gs.th;
+              const trm = mul([gs.tfs * gs.th, 0, 0, gs.tfs, 0, gs.ts], mul([1, 0, 0, 1, acc, 0], tbase));
+              const gi: GlyphInst = {
+                op: so, code, g: g ?? { code, w: w0, ink: null, uni: '' }, acc, adv,
+                box: g?.ink ? boxOf(trm, ...g.ink) : null,
+                em: Math.hypot(trm[2], trm[3]),
+                match: null, subs: [], block: null, replaced: false, cands: [],
+              };
+              so.items.push({ glyph: gi });
+              this.glyphs.push(gi);
+              acc += adv;
+            }
+          }
+          this.ops.push(so);
+          tm = mul([1, 0, 0, 1, acc, 0], tm);
+          break;
+        }
+      }
+    });
+  }
+
+  /**
+   * Associa i sottotracciati ai glifi, misura la forma reale di ogni glifo dai tracciati
+   * e cerca il glifo corrispondente nei font forniti.
+   */
+  associate() {
+    const CELL = 24;
+    const grid = new Map<string, GlyphInst[]>();
+    const blank = (g: GlyphInst) => !g.g.uni.replace(/[\s\u00a0\u2028\u2029\u200b]/g, '');
+    const inked = this.glyphs.filter((g) => g.box && g.op.replaceable && !blank(g));
+    for (const g of inked) {
+      const b = g.box!, tol = g.em * 0.08;
+      for (let x = Math.floor((b.x0 - tol) / CELL); x <= Math.floor((b.x1 + tol) / CELL); x++)
+        for (let y = Math.floor((b.y0 - tol) / CELL); y <= Math.floor((b.y1 + tol) / CELL); y++) {
+          const k = `${x},${y}`;
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k)!.push(g);
+        }
+    }
+    const subBlock = new Map<SubPath, Block>();
+    for (const blk of this.blocks) {
+      for (const sp of blk.subs) {
+        subBlock.set(sp, blk);
+        // i "moveto" isolati che Figma inserisce tra i glifi non disegnano nulla
+        if (sp.box.x1 - sp.box.x0 < 1e-3 && sp.box.y1 - sp.box.y0 < 1e-3) continue;
+        const cx = (sp.box.x0 + sp.box.x1) / 2, cy = (sp.box.y0 + sp.box.y1) / 2;
+        let best: GlyphInst | null = null, bestD = Infinity;
+        for (const g of grid.get(`${Math.floor(cx / CELL)},${Math.floor(cy / CELL)}`) ?? []) {
+          const b = g.box!, tol = g.em * 0.08;
+          if (sp.box.x0 < b.x0 - tol || sp.box.x1 > b.x1 + tol || sp.box.y0 < b.y0 - tol || sp.box.y1 > b.y1 + tol) continue;
+          const d = Math.hypot(cx - (b.x0 + b.x1) / 2, cy - (b.y0 + b.y1) / 2);
+          if (d < bestD) { bestD = d; best = g; }
+        }
+        if (best) { sp.owner = best; best.subs.push(sp); }
+      }
+    }
+
+    for (const g of inked) {
+      const blocks = new Set(g.subs.map((s) => subBlock.get(s)!));
+      let measured: [number, number, number, number] | null = null;
+      if (g.subs.length && blocks.size === 1) {
+        const u = emptyBox();
+        for (const s of g.subs) { addPt(u, s.box.x0, s.box.y0); addPt(u, s.box.x1, s.box.y1); }
+        // bordi orizzontali e linea di base devono coincidere; l'altezza dichiarata da Figma
+        // è spesso approssimata per eccesso, quindi in alto basta che il disegno stia dentro
+        const tol = g.em * 0.03 + 0.05;
+        const b = g.box!;
+        const geomOk = Math.abs(u.x0 - b.x0) <= tol && Math.abs(u.x1 - b.x1) <= tol && Math.abs(u.y0 - b.y0) <= tol
+          && u.y1 <= b.y1 + tol && u.y1 > b.y0;
+        const trm = this.trmOf(g);
+        const inv = trm && invert(trm);
+        if (geomOk && inv) {
+          const gb = boxOf(inv, u.x0, u.y0, u.x1, u.y1);
+          measured = [gb.x0, gb.y0, gb.x1, gb.y1];
+        }
+      }
+      if (measured) g.cands = this.matcher.matches({ ...g.g, ink: measured });
+      if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, measured, blocks: blocks.size, subs: g.subs.length, m: g.cands.map((x) => x.lf.key) }));
+      if (measured && g.cands.length) g.block = [...blocks][0];
+      else { for (const s of g.subs) s.owner = null; g.subs = []; }
+    }
+
+    // Coerenza: un font è accettato in una riga solo se più glifi lo confermano.
+    // Evita che forme semplici identiche in molti font (es. un "3") vengano attribuite al font sbagliato.
+    const opCount = new Map<ShowOp, Map<LoadedFont, number>>();
+    const opInked = new Map<ShowOp, number>();
+    for (const g of inked) {
+      opInked.set(g.op, (opInked.get(g.op) ?? 0) + 1);
+      const m = opCount.get(g.op) ?? new Map<LoadedFont, number>();
+      for (const c of new Set(g.cands.map((x) => x.lf))) m.set(c, (m.get(c) ?? 0) + 1);
+      opCount.set(g.op, m);
+    }
+    const docStrong = new Map<LoadedFont, number>();
+    for (const m of opCount.values()) for (const [lf, n] of m) if (n >= 3) docStrong.set(lf, (docStrong.get(lf) ?? 0) + n);
+    const accepted = (op: ShowOp, lf: LoadedFont) => {
+      const n = opCount.get(op)?.get(lf) ?? 0;
+      if (FORCE.on) return n > 0;
+      return n >= 3 || ((docStrong.get(lf) ?? 0) >= 30 && n / (opInked.get(op) ?? 1) >= 0.5);
+    };
+    for (const g of inked) {
+      const ok = g.cands.filter((c) => accepted(g.op, c.lf));
+      ok.sort((a, b) => (opCount.get(g.op)!.get(b.lf)! - opCount.get(g.op)!.get(a.lf)!) || a.score - b.score);
+      if (ok.length && g.block) { g.match = ok[0]; g.replaced = true; }
+      else { for (const s of g.subs) s.owner = null; g.subs = []; g.block = null; }
+    }
+    // spazi e glifi senza inchiostro: seguono il glifo sostituito precedente nello stesso operatore
+    for (const op of this.ops) {
+      let prev: GlyphInst | null = null;
+      for (const it of op.items) {
+        if (!('glyph' in it)) continue;
+        const g = it.glyph;
+        if (g.replaced) { prev = g; continue; }
+        if (!blank(g) || !prev || !op.replaceable || !g.g.uni) continue;
+        const m = this.matcher.matches(g.g).find((x) => x.lf === prev!.match!.lf);
+        if (m) { g.match = m; g.replaced = true; g.block = prev.block; }
+      }
+    }
+  }
+
+  private trmOf(g: GlyphInst): Mat | null {
+    const op = g.op;
+    return mul([op.tfs * op.th, 0, 0, op.tfs, 0, op.ts], mul([1, 0, 0, 1, g.acc, 0], mul(op.tm0, op.ctm)));
+  }
+
+  /** Restituisce i nuovi contenuti dei flussi modificati (indice flusso -> byte) */
+  rewrite(fontFor: (lf: LoadedFont, res: PDFDict) => { res: string; ef: EmbeddedFont }): Map<number, Uint8Array> {
+    const result = new Map<number, Uint8Array>();
+    if (!this.glyphs.some((g) => g.replaced)) return result;
+    const edits = this.streams.map(() => [] as { s: number; e: number; text: string; order: number }[]);
+    let order = 0;
+
+    // 1) testo invisibile: i glifi sostituiti diventano spostamenti numerici equivalenti
+    for (const op of this.ops) {
+      if (!op.items.some((it) => 'glyph' in it && it.glyph.replaced)) continue;
+      const parts: string[] = [];
+      let pendingNum = 0, run: number[] = [];
+      const flushRun = () => { if (run.length) { parts.push(pdfLiteral(run)); run = []; } };
+      const flushNum = () => { if (Math.abs(pendingNum) > 1e-6) parts.push(fmtNum(pendingNum)); pendingNum = 0; };
+      for (const it of op.items) {
+        if ('n' in it) { flushRun(); pendingNum += it.n; continue; }
+        const g = it.glyph;
+        if (g.replaced) { flushRun(); pendingNum += (-g.adv * 1000) / (op.tfs * op.th); }
+        else { flushNum(); run.push(g.code); }
+      }
+      flushRun(); flushNum();
+      edits[op.si].push({ s: op.s, e: op.e, text: `[${parts.join(' ')}] TJ`, order: order++ });
+    }
+
+    // 2) tracciati: rimossi i sottotracciati dei glifi sostituiti, e al loro posto testo reale
+    for (const blk of this.blocks) {
+      const glyphs = this.glyphs.filter((g) => g.replaced && g.block === blk);
+      if (!glyphs.length) continue;
+      const removed = blk.subs.filter((s) => s.owner?.replaced);
+      const degenerate = (sp: SubPath) => sp.box.x1 - sp.box.x0 < 1e-3 && sp.box.y1 - sp.box.y0 < 1e-3;
+      const text = this.emitText(blk, glyphs, (lf) => fontFor(lf, this.streams[blk.si].res));
+      if (blk.subs.every((sp) => sp.owner?.replaced || degenerate(sp))) {
+        edits[blk.si].push({ s: blk.pathS, e: blk.fillE, text, order: order++ });
+      } else {
+        for (const s of removed) edits[blk.si].push({ s: s.s, e: s.e, text: '', order: order++ });
+        edits[blk.si].push({ s: blk.fillE, e: blk.fillE, text: '\n' + text, order: order++ });
+      }
+    }
+
+    const enc = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 255);
+    edits.forEach((list, si) => {
+      if (!list.length) return;
+      const bytes = this.streams[si].bytes;
+      list.sort((a, b) => a.s - b.s || a.order - b.order);
+      const chunks: Uint8Array[] = [];
+      let pos = 0;
+      for (const ed of list) {
+        if (ed.s < pos) continue; // sovrapposizione inattesa: si salta
+        chunks.push(bytes.subarray(pos, ed.s), enc(ed.text));
+        pos = ed.e;
+      }
+      chunks.push(bytes.subarray(pos));
+      const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+      let o = 0;
+      for (const c of chunks) { out.set(c, o); o += c.length; }
+      result.set(si, out);
+    });
+    return result;
+  }
+
+  private emitText(blk: Block, glyphs: GlyphInst[], fontFor: (lf: LoadedFont) => { res: string; ef: EmbeddedFont }) {
+    const inv = invert(blk.ctm) ?? IDENTITY;
+    let out = 'BT\n0 Tr 0 Tc 0 Tw\n';
+    const segs: GlyphInst[][] = [];
+    for (const g of glyphs) {
+      const last = segs[segs.length - 1];
+      if (last && last[0].op === g.op && last[0].match!.lf === g.match!.lf) last.push(g);
+      else segs.push([g]);
+    }
+    for (const seg of segs) {
+      const op = seg[0].op;
+      const { res, ef } = fontFor(seg[0].match!.lf);
+      const tmRel = mul(mul([1, 0, 0, 1, seg[0].acc, 0], op.tm0), mul(op.ctm, inv));
+      const parts: string[] = [];
+      for (let k = 0; k < seg.length; k++) {
+        const g = seg[k];
+        const id = ef.use(g.match!.gid, g.g.uni);
+        parts.push(`<${id.toString(16).padStart(4, '0')}>`);
+        if (k + 1 < seg.length) {
+          const desired = seg[k + 1].acc - g.acc;
+          const def = (ef.width(id) / 1000) * op.tfs * op.th;
+          const n = ((def - desired) * 1000) / (op.tfs * op.th);
+          if (Math.abs(n) > 1e-4) parts.push(fmtNum(n));
+        }
+      }
+      out += `/${res} ${fmtNum(op.tfs)} Tf ${fmtNum(op.th * 100)} Tz ${fmtNum(op.ts)} Ts ${tmRel.map(fmtNum).join(' ')} Tm\n[${parts.join('')}] TJ\n`;
+    }
+    return out + 'ET\n';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Entrata principale
+// ---------------------------------------------------------------------------
+export async function embedRealFonts(doc: PDFDocument, fonts: LoadedFont[], onProgress?: (done: number, total: number) => void): Promise<FontReport> {
+  const report: FontReport = { replaced: 0, kept: 0, used: new Map() };
+  if (!fonts.length) return report;
+  const ctx = doc.context;
+  const matcher = new Matcher(fonts);
+  const t3Cache = new Map<string, T3Font | null>();
+  const embedded = new Map<LoadedFont, EmbeddedFont>();
+
+  const t3For = (res: PDFDict | undefined) => {
+    const map = new Map<string, T3Font>();
+    const fdict = res ? lookup(doc, res.get(N('Font'))) : undefined;
+    if (!(fdict instanceof PDFDict)) return map;
+    for (const [name, ref] of fdict.entries()) {
+      const f = lookup(doc, ref);
+      if (!(f instanceof PDFDict) || f.get(N('Subtype')) !== N('Type3')) continue;
+      const key = ref instanceof PDFRef ? ref.toString() : name.toString() + Math.random();
+      if (!t3Cache.has(key)) t3Cache.set(key, analyzeType3(doc, f));
+      const t3 = t3Cache.get(key);
+      if (t3) map.set(name.decodeText(), t3);
+    }
+    return map;
+  };
+
+  const fontFor = (lf: LoadedFont, res: PDFDict) => {
+    let ef = embedded.get(lf);
+    if (!ef) { ef = new EmbeddedFont(doc, lf); embedded.set(lf, ef); }
+    let fd = lookup(doc, res.get(N('Font')));
+    if (!(fd instanceof PDFDict)) { fd = ctx.obj({}); res.set(N('Font'), fd); }
+    const fdict = fd as PDFDict;
+    for (const [k, v] of fdict.entries()) if (v === ef.ref) return { res: k.decodeText(), ef };
+    let i = 1;
+    while (fdict.get(N(`RF${i}`))) i++;
+    fdict.set(N(`RF${i}`), ef.ref);
+    return { res: `RF${i}`, ef };
+  };
+
+  // quante volte viene invocato ogni Form: si "entra" solo in quelli usati una volta
+  const formUses = new Map<string, number>();
+  const countUses = (res: PDFObject | undefined) => {
+    const x = res instanceof PDFDict ? lookup(doc, res.get(N('XObject'))) : undefined;
+    if (!(x instanceof PDFDict)) return;
+    for (const [, v] of x.entries()) if (v instanceof PDFRef) formUses.set(v.toString(), (formUses.get(v.toString()) ?? 0) + 1);
+  };
+  const pages = doc.getPages();
+  for (const p of pages) countUses(p.node.Resources());
+  const allForms = ctx.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFStream && o.dict.get(N('Subtype')) === N('Form')) as [PDFRef, PDFStream][];
+  for (const [, f] of allForms) countUses(lookup(doc, f.dict.get(N('Resources'))));
+  const expandable = (r: PDFRef) => formUses.get(r.toString()) === 1;
+
+  const handled = new Set<string>();
+  const run = (bytes: Uint8Array, res: PDFDict, ref: PDFRef | null) => {
+    const rw = new Rewriter(doc, t3For, matcher, expandable);
+    rw.parse(bytes, res, ref);
+    rw.streams.forEach((s) => s.ref && handled.add(s.ref.toString()));
+    rw.associate();
+    const out = rw.rewrite(fontFor);
+    for (const g of rw.glyphs) {
+      if (g.replaced) {
+        report.replaced++;
+        const k = `${g.match!.lf.family} ${g.match!.lf.style}`;
+        report.used.set(k, (report.used.get(k) ?? 0) + 1);
+      } else if (g.box) report.kept++;
+    }
+    return { rw, out };
+  };
+  const writeForm = (ref: PDFRef, bytes: Uint8Array) => {
+    const form = ctx.lookup(ref) as PDFStream;
+    const dict: Record<string, PDFObject> = {};
+    for (const [k, v] of form.dict.entries()) {
+      const name = k.decodeText();
+      if (!['Filter', 'DecodeParms', 'Length'].includes(name)) dict[name] = v;
+    }
+    ctx.assign(ref, ctx.flateStream(bytes, dict as any));
+  };
+
+  const total = pages.length + allForms.length;
+  let done = 0;
+  for (const page of pages) {
+    onProgress?.(done++, total);
+    const res = page.node.Resources();
+    const contents = page.node.Contents();
+    if (!res || !contents) continue;
+    const refs: PDFRef[] = [];
+    const parts: Uint8Array[] = [];
+    if (contents instanceof PDFArray) {
+      for (const r of contents.asArray()) {
+        if (r instanceof PDFRef) refs.push(r);
+        const b = streamBytes(lookup(doc, r));
+        if (b) parts.push(b);
+      }
+    } else {
+      const b = streamBytes(contents);
+      if (b) parts.push(b);
+    }
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length + 1, 0));
+    let o = 0;
+    for (const p of parts) { all.set(p, o); o += p.length; all[o++] = 10; }
+    const { rw, out } = run(all, res, null);
+    for (const [si, bytes] of out) {
+      const st = rw.streams[si];
+      if (st.ref) { writeForm(st.ref, bytes); continue; }
+      const ref = ctx.register(ctx.flateStream(bytes));
+      const old = page.node.get(N('Contents'));
+      page.node.set(N('Contents'), ref);
+      if (old instanceof PDFRef) refs.push(old);
+      for (const r of refs) ctx.delete(r);
+    }
+  }
+
+  // Form non raggiunti dalle pagine (o usati più volte): trattati da soli
+  for (const [ref, form] of allForms) {
+    onProgress?.(done++, total);
+    if (handled.has(ref.toString())) continue;
+    const res = lookup(doc, form.dict.get(N('Resources')));
+    const bytes = streamBytes(form);
+    if (!(res instanceof PDFDict) || !bytes) continue;
+    const { rw, out } = run(bytes, res, ref);
+    for (const [si, b] of out) if (rw.streams[si].ref) writeForm(rw.streams[si].ref!, b);
+  }
+
+  for (const ef of embedded.values()) await ef.write(doc);
+  onProgress?.(total, total);
+  return report;
+}

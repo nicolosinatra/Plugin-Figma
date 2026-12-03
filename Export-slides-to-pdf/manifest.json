@@ -1,0 +1,10 @@
+{
+  "name": "Slides PDF Export Pro",
+  "id": "slides-pdf-export-pro",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["slides"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}

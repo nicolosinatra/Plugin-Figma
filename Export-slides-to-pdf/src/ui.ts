@@ -1,0 +1,373 @@
+import { PDFDocument } from 'pdf-lib';
+import { DEFAULT_SETTINGS, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
+import { embedRealFonts, LoadedFont, loadFonts } from './pdf-fonts';
+import { encodeRaster } from './imaging';
+import { emptyReport, optimizePdf } from './pdf-optimize';
+
+const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
+const send = (msg: ToPlugin) => parent.postMessage({ pluginMessage: msg }, '*');
+
+const PRESETS: Record<string, Partial<Settings>> = {
+  smallest: { mode: 'vector', downsample: 'bicubic', targetPpi: 72, thresholdPpi: 100, compression: 'jpeg', quality: 0.45, dedupe: true },
+  screen: { mode: 'vector', downsample: 'bicubic', targetPpi: 150, thresholdPpi: 225, compression: 'auto', quality: 0.8, dedupe: true },
+  high: { mode: 'vector', downsample: 'bicubic', targetPpi: 300, thresholdPpi: 450, compression: 'auto', quality: 0.92, dedupe: true },
+  print: { mode: 'vector', downsample: 'none', targetPpi: 300, thresholdPpi: 450, compression: 'none', quality: 0.95, dedupe: true },
+};
+const PRESET_KEYS: (keyof Settings)[] = ['mode', 'downsample', 'targetPpi', 'thresholdPpi', 'compression', 'quality', 'dedupe'];
+
+let settings: Settings = { ...DEFAULT_SETTINGS };
+let slides: SlideInfo[] = [];
+let docName = 'Presentazione';
+let busy = false;
+
+// --- font caricati dall'utente ---
+interface FontFile { name: string; fonts: LoadedFont[]; error?: string; size: number; stored?: boolean | string }
+const fontFiles = new Map<string, FontFile>();
+let usedFonts: UsedFont[] = [];
+const loadedFonts = () => [...fontFiles.values()].flatMap((f) => f.fonts);
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+function findLoaded(u: UsedFont): LoadedFont | undefined {
+  const fam = norm(u.family), sty = norm(u.style);
+  return loadedFonts().find((lf) => norm(lf.family) === fam && norm(lf.style) === sty)
+    ?? loadedFonts().find((lf) => norm(lf.key) === fam + sty || norm(lf.key) === `${fam}${sty === 'regular' ? '' : sty}`);
+}
+
+function renderFonts() {
+  const ul = $<HTMLUListElement>('fontList');
+  ul.innerHTML = '';
+  const shown = new Set<LoadedFont>();
+  const li = (ok: boolean, name: string, meta: string, file?: FontFile) => {
+    const el = document.createElement('li');
+    el.innerHTML = `<span class="st ${ok ? 'ok' : 'miss'}">${ok ? '✓' : '–'}</span><span class="name"></span><span class="meta"></span>`;
+    (el.querySelector('.name') as HTMLElement).textContent = name;
+    (el.querySelector('.meta') as HTMLElement).textContent = meta;
+    if (file) {
+      const b = document.createElement('button');
+      b.textContent = '✕';
+      b.title = 'Rimuovi';
+      b.onclick = (e) => { e.preventDefault(); fontFiles.delete(file.name); send({ type: 'remove-font', name: file.name }); renderFonts(); };
+      el.appendChild(b);
+    }
+    ul.appendChild(el);
+  };
+  for (const u of usedFonts) {
+    const lf = findLoaded(u);
+    if (lf) shown.add(lf);
+    const file = lf && [...fontFiles.values()].find((f) => f.fonts.includes(lf));
+    li(!!lf, `${u.family} ${u.style}`, lf ? (lf.variable ? 'variabile' : 'caricato') : `${u.chars} car. · manca`, file);
+  }
+  for (const f of fontFiles.values()) {
+    if (f.error) { li(false, f.name, f.error, f); continue; }
+    for (const lf of f.fonts) if (!shown.has(lf)) li(true, `${lf.family} ${lf.style}`, 'caricato', f);
+  }
+  if (!ul.children.length) li(false, 'Nessun font usato rilevato', '');
+}
+
+async function addFontFile(name: string, bytes: Uint8Array, persist: boolean) {
+  const entry: FontFile = { name, fonts: [], size: bytes.length };
+  try {
+    entry.fonts = loadFonts(bytes);
+    if (!entry.fonts.length) entry.error = 'nessun font nel file';
+  } catch (e) {
+    entry.error = e instanceof Error ? e.message : 'file non valido';
+  }
+  fontFiles.set(name, entry);
+  if (persist && !entry.error) send({ type: 'store-font', name, bytes });
+  renderFonts();
+}
+
+async function handleFiles(list: FileList | null) {
+  for (const f of Array.from(list ?? [])) await addFontFile(f.name, new Uint8Array(await f.arrayBuffer()), true);
+}
+$('fontFiles').addEventListener('change', (e) => { handleFiles((e.target as HTMLInputElement).files); (e.target as HTMLInputElement).value = ''; });
+const drop = $('drop');
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handleFiles(e.dataTransfer?.files ?? null); });
+
+// ---------------------------------------------------------------------------
+// Form <-> settings
+// ---------------------------------------------------------------------------
+function render() {
+  const s = settings;
+  document.querySelectorAll<HTMLInputElement>('input[name=range]').forEach((r) => (r.checked = r.value === s.range));
+  document.querySelectorAll<HTMLInputElement>('input[name=mode]').forEach((r) => (r.checked = r.value === s.mode));
+  $('customRange').value = s.customRange;
+  $('includeSkipped').checked = s.includeSkipped;
+  $<HTMLSelectElement>('pageWidthPt').value = String(s.pageWidthPt);
+  $<HTMLSelectElement>('downsample').value = s.downsample;
+  $('targetPpi').value = String(s.targetPpi);
+  $('thresholdPpi').value = String(s.thresholdPpi);
+  $('rasterPpi').value = String(s.rasterPpi);
+  $<HTMLSelectElement>('compression').value = s.compression;
+  $('quality').value = String(s.quality);
+  $('dedupe').checked = s.dedupe;
+  $('embedFonts').checked = s.embedFonts;
+  syncDependent();
+}
+
+function read(): Settings {
+  const radio = (name: string) => (document.querySelector(`input[name=${name}]:checked`) as HTMLInputElement)?.value;
+  const num = (id: string, def: number) => {
+    const v = parseFloat($(id).value);
+    return Number.isFinite(v) && v > 0 ? v : def;
+  };
+  return {
+    mode: radio('mode') as Settings['mode'],
+    range: radio('range') as Settings['range'],
+    customRange: $('customRange').value,
+    includeSkipped: $('includeSkipped').checked,
+    pageWidthPt: parseFloat($<HTMLSelectElement>('pageWidthPt').value) || 0,
+    downsample: $<HTMLSelectElement>('downsample').value as Settings['downsample'],
+    targetPpi: num('targetPpi', 150),
+    thresholdPpi: Math.max(num('thresholdPpi', 225), num('targetPpi', 150)),
+    compression: $<HTMLSelectElement>('compression').value as Settings['compression'],
+    quality: parseFloat($('quality').value),
+    dedupe: $('dedupe').checked,
+    embedFonts: $('embedFonts').checked,
+    rasterPpi: num('rasterPpi', 150),
+  };
+}
+
+function matchPreset(s: Settings) {
+  for (const [name, p] of Object.entries(PRESETS)) {
+    if (PRESET_KEYS.every((k) => p[k] === s[k])) return name;
+  }
+  return 'custom';
+}
+
+function syncDependent() {
+  const s = settings;
+  const raster = s.mode === 'raster';
+  $('vectorOpts').classList.toggle('hidden', raster);
+  $('rasterOpts').classList.toggle('hidden', !raster);
+  $('advanced').classList.toggle('hidden', raster);
+  $('textSection').classList.toggle('hidden', raster);
+  $('fontsBlock').classList.toggle('hidden', !s.embedFonts);
+  $('customRow').classList.toggle('hidden', s.range !== 'custom');
+  $('thresholdRow').classList.toggle('hidden', s.downsample === 'none');
+  $('targetPpi').toggleAttribute('disabled', s.downsample === 'none');
+  const lossy = s.compression === 'auto' || s.compression === 'jpeg';
+  $('qualityBlock').classList.toggle('hidden', !lossy);
+  $('qualityVal').textContent = Math.round(s.quality * 100) + '%';
+  const qp = $<HTMLSelectElement>('qualityPreset');
+  const opts = Array.from(qp.options).map((o) => parseFloat(o.value));
+  qp.value = String(opts.reduce((a, b) => (Math.abs(b - s.quality) < Math.abs(a - s.quality) ? b : a)));
+  $<HTMLSelectElement>('preset').value = matchPreset(s);
+  $('modeHint').textContent = raster
+    ? 'Ogni slide diventa un’unica immagine: file prevedibile, ma testo non selezionabile.'
+    : 'Testo e forme restano vettoriali; solo le immagini vengono sottocampionate e compresse.';
+  updateCount();
+}
+
+function updateCount() {
+  const total = slides.length;
+  const skipped = slides.filter((x) => x.skipped).length;
+  const sel = slides.filter((x) => x.selected).length;
+  let n = total;
+  if (settings.range === 'all') n = settings.includeSkipped ? total : total - skipped;
+  if (settings.range === 'selection') n = sel;
+  if (settings.range === 'custom') n = parseRangeCount(settings.customRange, total);
+  $('slideCount').textContent = `${n} di ${total} slide verranno esportate` + (skipped ? ` · ${skipped} saltate` : '') + (sel ? ` · ${sel} selezionate` : '');
+  $('includeSkipped').closest('label')!.classList.toggle('hidden', settings.range !== 'all' || !skipped);
+  if (!busy) ($('export') as HTMLButtonElement).disabled = n === 0;
+}
+
+function parseRangeCount(text: string, max: number) {
+  const out = new Set<number>();
+  for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d*)\s*-\s*(\d*)$/);
+    if (m) for (let i = Math.max(1, +m[1] || 1); i <= Math.min(max, m[2] ? +m[2] : max); i++) out.add(i);
+    else if (/^\d+$/.test(part) && +part >= 1 && +part <= max) out.add(+part);
+  }
+  return out.size;
+}
+
+let saveTimer = 0;
+function onChange(e: Event) {
+  const t = e.target as HTMLElement;
+  if (t.id === 'fontFiles') return;
+  if (t.id === 'preset') {
+    const p = PRESETS[(t as HTMLSelectElement).value];
+    if (p) settings = { ...settings, ...p };
+    render();
+  } else if (t.id === 'qualityPreset') {
+    settings = { ...read(), quality: parseFloat((t as HTMLSelectElement).value) };
+    render();
+  } else {
+    settings = read();
+    syncDependent();
+  }
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => send({ type: 'save-settings', settings }), 400);
+}
+document.querySelector('main')!.addEventListener('input', onChange);
+document.querySelector('main')!.addEventListener('change', onChange);
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+type Part =
+  | { kind: 'pdf'; bytes: Uint8Array; width: number; height: number }
+  | { kind: 'raster'; bytes: Uint8Array; mime: string; width: number; height: number };
+let parts: Part[] = [];
+
+function setStatus(text: string, err = false) {
+  const el = $('status');
+  el.textContent = text;
+  el.classList.toggle('err', err);
+}
+
+function setBusy(b: boolean) {
+  busy = b;
+  ($('export') as HTMLButtonElement).disabled = b;
+  $('cancel').textContent = b ? 'Annulla' : 'Chiudi';
+  $('progress').classList.toggle('hidden', !b);
+  document.querySelectorAll<HTMLInputElement>('main input, main select').forEach((el) => (el.disabled = b));
+  if (!b) syncDependent();
+}
+
+const fmt = (n: number) => (n > 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+
+$('export').addEventListener('click', () => {
+  settings = read();
+  parts = [];
+  setBusy(true);
+  setStatus('Preparazione…');
+  send({ type: 'export', settings });
+});
+
+$('cancel').addEventListener('click', () => send(busy ? { type: 'cancel' } : { type: 'close' }));
+
+async function assemble() {
+  const s = settings;
+  const out = await PDFDocument.create();
+  out.setTitle(docName);
+  out.setCreator('Figma Slides');
+  out.setProducer('Slides PDF Export Pro');
+
+  for (const p of parts) {
+    if (p.kind === 'pdf') {
+      const src = await PDFDocument.load(p.bytes);
+      const pages = await out.copyPages(src, src.getPageIndices());
+      for (const page of pages) {
+        const sx = p.width / page.getWidth();
+        const sy = p.height / page.getHeight();
+        if (Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3) page.scale(sx, sy);
+        out.addPage(page);
+      }
+    } else {
+      const img = p.mime === 'image/png' ? await out.embedPng(p.bytes) : await out.embedJpg(p.bytes);
+      const page = out.addPage([p.width, p.height]);
+      page.drawImage(img, { x: 0, y: 0, width: p.width, height: p.height });
+    }
+  }
+
+  let fontInfo = '';
+  if (s.mode === 'vector' && s.embedFonts && loadedFonts().length) {
+    const fr = await embedRealFonts(out, loadedFonts(), (done, total) => {
+      ($('progress') as HTMLProgressElement).value = total ? done / total : 1;
+      setStatus(`Incorporazione font ${done}/${total}…`);
+    });
+    if (fr.replaced) fontInfo = `testo reale: ${[...fr.used.keys()].join(', ')}` + (fr.kept ? ` (${fr.kept} car. restano tracciati)` : '');
+    else fontInfo = 'nessun testo abbinato ai font caricati';
+  }
+
+  const report = emptyReport();
+  if (s.mode === 'vector') {
+    await optimizePdf(out, s, report, (done, total) => {
+      ($('progress') as HTMLProgressElement).value = total ? done / total : 1;
+      setStatus(`Ottimizzazione immagini ${done}/${total}…`);
+    });
+  }
+
+  setStatus('Salvataggio…');
+  const bytes = await out.save({ useObjectStreams: true });
+  download(bytes, `${docName.replace(/[\\/:*?"<>|]+/g, '_') || 'Presentazione'}.pdf`);
+
+  const details: string[] = [];
+  if (fontInfo) details.push(fontInfo);
+  if (report.downsampled) details.push(`${report.downsampled} immagini sottocampionate`);
+  if (report.recompressed) details.push(`${report.recompressed} ricompresse`);
+  if (report.masksRemoved) details.push(`${report.masksRemoved} maschere inutili rimosse`);
+  if (report.deduped) details.push(`${report.deduped} duplicati uniti`);
+  if (report.before) details.push(`immagini ${fmt(report.before)} → ${fmt(report.after)}`);
+  setStatus(`✓ PDF di ${parts.length} pagine, ${fmt(bytes.length)}` + (details.length ? ' · ' + details.join(' · ') : ''));
+}
+
+function download(bytes: Uint8Array, name: string) {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---------------------------------------------------------------------------
+// Messaggi dal plugin
+// ---------------------------------------------------------------------------
+window.onmessage = async (ev: MessageEvent) => {
+  const msg = ev.data?.pluginMessage as ToUI | undefined;
+  if (!msg) return;
+  switch (msg.type) {
+    case 'init':
+      slides = msg.slides;
+      docName = msg.docName;
+      settings = msg.settings;
+      render();
+      break;
+    case 'slides':
+      slides = msg.slides;
+      updateCount();
+      break;
+    case 'fonts-used':
+      usedFonts = msg.fonts;
+      renderFonts();
+      break;
+    case 'stored-fonts':
+      for (const f of msg.files) await addFontFile(f.name, f.bytes, false);
+      break;
+    case 'font-stored':
+      if (!msg.ok) setStatus(`Il font ${msg.name} è caricato ma non può essere ricordato (spazio esaurito).`, true);
+      break;
+    case 'encode-raster':
+      try {
+        const r = await encodeRaster(msg.bytes, msg.settings);
+        send({ type: 'image-result', id: msg.id, bytes: r.bytes, mime: r.mime });
+      } catch (e) {
+        send({ type: 'image-result', id: msg.id, bytes: null, error: String(e) });
+      }
+      break;
+    case 'slide-pdf':
+      parts[msg.order] = { kind: 'pdf', bytes: msg.bytes, width: msg.width, height: msg.height };
+      break;
+    case 'slide-raster':
+      parts[msg.order] = { kind: 'raster', bytes: msg.bytes, mime: msg.mime, width: msg.width, height: msg.height };
+      break;
+    case 'progress':
+      ($('progress') as HTMLProgressElement).value = msg.total ? msg.done / msg.total : 0;
+      setStatus(msg.label);
+      break;
+    case 'export-done':
+      try {
+        await assemble();
+      } catch (e) {
+        setStatus('Errore durante la composizione del PDF: ' + (e instanceof Error ? e.message : e), true);
+      } finally {
+        parts = [];
+        setBusy(false);
+      }
+      break;
+    case 'error':
+      parts = [];
+      setBusy(false);
+      setStatus(msg.message, true);
+      break;
+  }
+};
+
+render();

@@ -59,7 +59,10 @@ function renderFonts() {
   }
   for (const f of fontFiles.values()) {
     if (f.error) { li(false, f.name, f.error, f); continue; }
-    for (const lf of f.fonts) if (!shown.has(lf)) li(true, `${lf.family} ${lf.style}`, 'caricato', f);
+    const rest = f.fonts.filter((lf) => !shown.has(lf));
+    const vars = rest.filter((lf) => lf.variable);
+    if (vars.length > 1) li(true, `${vars[0].family} (variable)`, `${vars.length} stili`, f);
+    for (const lf of rest) if (!lf.variable || vars.length === 1) li(true, `${lf.family} ${lf.style}`, 'caricato', f);
   }
   if (!ul.children.length) li(false, 'Nessun font usato rilevato', '');
 }

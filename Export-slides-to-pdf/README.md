@@ -46,7 +46,17 @@ Figma scrive i testi nel PDF come **tracciati vettoriali** visibili, più un liv
 I font TrueType vengono incorporati in sottoinsieme; quelli OpenType/CFF (.otf) per intero.
 I testi i cui font non sono stati caricati restano tracciati, come nell'export di Figma.
 Un plugin non può leggere i font installati: i file vanno caricati una volta (vengono ricordati
-in `figma.clientStorage`). Dei font variabili viene usata solo l'istanza predefinita.
+in `figma.clientStorage`).
+
+Il confronto include l'area del disegno di ogni glifo: nelle famiglie a larghezza uniforme
+(es. Neue Regrade) Light, Regular e Bold hanno le stesse larghezze, e solo l'area li distingue.
+Se il peso giusto non è stato caricato il testo resta tracciato, mai scritto col peso sbagliato.
+
+**Font variable (.ttf):** ogni istanza con nome del file (Light, Regular, Bold, Italic…) diventa
+un font a sé. Il plugin incorpora un sottoinsieme con i contorni e le larghezze già interpolati,
+senza hinting. Basta quindi caricare il solo file variable. I variable in formato CFF2 (.otf) non
+sono supportati: in quel caso servono la versione .ttf o i file statici. Gli stili ottenuti in Figma
+con valori degli assi personalizzati, che non corrispondono a un'istanza con nome, restano tracciati.
 
 Test: `test/make-figma-like.ts` genera un PDF con la stessa struttura di Figma,
 `test/run-fonts.ts` esegue la sostituzione da riga di comando.

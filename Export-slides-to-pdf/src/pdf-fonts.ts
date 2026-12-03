@@ -53,6 +53,13 @@ export function loadFonts(bytes: Uint8Array): LoadedFont[] {
   const out: LoadedFont[] = [];
   for (const f of list) {
     if (!f || typeof f.glyphForCodePoint !== 'function') continue;
+    const tables = f.directory?.tables ?? {};
+    const axes = Object.keys(f.variationAxes ?? {});
+    if (axes.length) {
+      if (tables.CFF2) throw new Error('Font variable .otf (CFF2) non supportato: usa la versione .ttf o i file statici');
+      out.push(...variableInstances(f));
+      continue;
+    }
     const isCFF = !!f.cff || !!f['CFF '];
     // i font CFF vengono incorporati interi: serve il file .otf originale
     if (isCFF && (!isSfnt || list.length > 1)) throw new Error('Font OpenType/CFF: usa il file .otf (non .woff/.woff2/.ttc)');
@@ -67,6 +74,66 @@ export function loadFonts(bytes: Uint8Array): LoadedFont[] {
       sfnt: isCFF ? bytes : null,
     });
   }
+  return out;
+}
+
+/**
+ * Font variable (TrueType + gvar): ogni istanza con nome (Light, Bold, …) diventa un font a sé,
+ * con contorni e larghezze interpolati. Il sottoinsieme incorporato contiene i glifi già interpolati.
+ */
+/**
+ * fontkit (senza tabella HVAR) ricava le larghezze interpolate dai "phantom point", ma li ricalcola
+ * partendo dalle metriche già interpolate: ogni nuova lettura dello stesso glifo (anche come
+ * componente di un accentato) riapplica la variazione e la larghezza deriva (es. 557 → 592).
+ * Facciamo partire il calcolo sempre dalle metriche originali.
+ */
+let phantomPatched = false;
+function patchPhantomPoints(font: any) {
+  if (phantomPatched) return;
+  const proto = Object.getPrototypeOf(font.getGlyph(0));
+  const orig = proto?._getPhantomPoints;
+  if (typeof orig !== 'function') return;
+  phantomPatched = true;
+  proto._getPhantomPoints = function (this: any, glyph: any) {
+    if (!this._baseMetrics) {
+      const pts = orig.call(this, glyph); // prima lettura: _metrics contiene ancora i valori originali
+      this._baseMetrics = { ...this._metrics };
+      return pts;
+    }
+    const cur = this._metrics;
+    this._metrics = this._baseMetrics;
+    try { return orig.call(this, glyph); } finally { this._metrics = cur; }
+  };
+}
+
+function variableInstances(f: any): LoadedFont[] {
+  patchPhantomPoints(f);
+  const family = fontName(f, 'preferredFamily') || f.familyName || '?';
+  const psFamily = String(f.postscriptName || family).split('-')[0].replace(/\s+/g, '');
+  // fontkit.namedVariations si rompe se un nome non ha la versione inglese: leggiamo fvar direttamente
+  const named: Record<string, Record<string, number>> = {};
+  const axes: any[] = f.fvar?.axis ?? [];
+  for (const inst of (f.fvar?.instance ?? []) as any[]) {
+    const coords: Record<string, number> = {};
+    axes.forEach((a, i) => { coords[String(a.axisTag).trim()] = inst.coord[i]; });
+    const nm = inst.name && typeof inst.name === 'object' ? inst.name.en ?? Object.values(inst.name)[0] : inst.name;
+    const style = typeof nm === 'string' && nm.trim() ? nm.trim()
+      : inst.nameID === 2 || inst.nameID === 17 ? fontName(f, 'preferredSubfamily') || f.subfamilyName || 'Regular'
+        : Object.entries(coords).map(([k, v]) => `${k}${v}`).join(' ');
+    if (!(style in named)) named[style] = coords;
+  }
+  const out: LoadedFont[] = [];
+  const seen = new Set<string>();
+  const add = (style: string, coords: Record<string, number> | null) => {
+    const key = `${psFamily}-${style.replace(/[^A-Za-z0-9]+/g, '')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const font = coords ? f.getVariation(coords) : f;
+    font.createSubset().includeGlyph(Math.min(1, font.numGlyphs - 1));
+    out.push({ key, family, style, font, isCFF: false, variable: true, sfnt: null });
+  };
+  for (const [style, coords] of Object.entries(named)) add(style, coords);
+  if (!out.length) add(fontName(f, 'preferredSubfamily') || f.subfamilyName || 'Regular', null);
   return out;
 }
 
@@ -348,6 +415,97 @@ class Matcher {
 // ---------------------------------------------------------------------------
 // Font incorporati (Type0 / Identity-H)
 // ---------------------------------------------------------------------------
+/**
+ * Font variable: fontkit copia i glifi composti (es. à, é) senza interpolare la posizione dei
+ * componenti e codifica male le istruzioni di hinting dei glifi interpolati (contorni corrotti).
+ * Riscriviamo ogni glifo come glifo semplice dal contorno interpolato, senza hinting
+ * (che sarebbe comunque quello dell'istanza predefinita).
+ */
+/**
+ * Codifica un contorno TrueType (glifo semplice, senza hinting). Sostituisce l'encoder di fontkit,
+ * che non arrotonda le coordinate interpolate e perde il contatore dell'ultima ripetizione dei flag.
+ */
+function encodeSimpleGlyph(commands: { command: string; args: number[] }[]) {
+  const pts: { x: number; y: number; on: boolean }[] = [];
+  const ends: number[] = [];
+  let start = -1;
+  const close = () => {
+    if (start < 0) return;
+    // l'ultimo punto coincide col primo: è implicito nella chiusura del contorno
+    const a = pts[start], b = pts[pts.length - 1];
+    if (pts.length - start > 1 && b.on && a.x === b.x && a.y === b.y) pts.pop();
+    if (pts.length > start) ends.push(pts.length - 1);
+    start = -1;
+  };
+  const P = (x: number, y: number, on: boolean) => pts.push({ x: Math.round(x), y: Math.round(y), on });
+  for (const c of commands) {
+    const v = c.args;
+    if (c.command === 'moveTo') { close(); start = pts.length; P(v[0], v[1], true); }
+    else if (start < 0) continue;
+    else if (c.command === 'lineTo') P(v[0], v[1], true);
+    else if (c.command === 'quadraticCurveTo') { P(v[0], v[1], false); P(v[2], v[3], true); }
+    else if (c.command === 'bezierCurveTo') { // non previsto nei TrueType: approssimazione con due quadratiche
+      const p0 = pts[pts.length - 1];
+      const q = (t: number) => [0, 1].map((k) => {
+        const a = k ? p0.y : p0.x, b = v[k], c2 = v[2 + k], d = v[4 + k], u = 1 - t;
+        return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c2 + t * t * t * d;
+      });
+      const m = q(0.5);
+      P((p0.x + 3 * v[0]) / 4, (p0.y + 3 * v[1]) / 4, false); P(m[0], m[1], true);
+      P((3 * v[2] + v[4]) / 4, (3 * v[3] + v[5]) / 4, false); P(v[4], v[5], true);
+    } else if (c.command === 'closePath') close();
+  }
+  close();
+  if (!pts.length) return { buffer: new Uint8Array(0), xMin: 0 };
+  let xMin = Infinity, yMin = Infinity, xMax = -Infinity, yMax = -Infinity;
+  for (const p of pts) { xMin = Math.min(xMin, p.x); yMin = Math.min(yMin, p.y); xMax = Math.max(xMax, p.x); yMax = Math.max(yMax, p.y); }
+  const flags: number[] = [], xs: number[] = [], ys: number[] = [];
+  const coord = (d: number, out: number[], short: number, same: number) => {
+    if (d === 0) return same;
+    if (d >= -255 && d <= 255) { out.push(Math.abs(d)); return short | (d > 0 ? same : 0); }
+    out.push((d >> 8) & 0xff, d & 0xff);
+    return 0;
+  };
+  let lx = 0, ly = 0;
+  for (const p of pts) {
+    let f = p.on ? 1 : 0;
+    f |= coord(p.x - lx, xs, 0x02, 0x10);
+    f |= coord(p.y - ly, ys, 0x04, 0x20);
+    flags.push(f);
+    lx = p.x; ly = p.y;
+  }
+  const size = 10 + ends.length * 2 + 2 + flags.length + xs.length + ys.length;
+  const buf = new Uint8Array(size + ((4 - (size % 4)) % 4));
+  const dv = new DataView(buf.buffer);
+  let o = 0;
+  const i16 = (n: number) => { dv.setInt16(o, n); o += 2; };
+  i16(ends.length); i16(xMin); i16(yMin); i16(xMax); i16(yMax);
+  for (const e of ends) i16(e);
+  i16(0); // nessuna istruzione
+  for (const b of [...flags, ...xs, ...ys]) buf[o++] = b;
+  return { buffer: buf, xMin };
+}
+
+let bufferType: any = null;
+function flattenGlyphs(subset: any) {
+  const orig = subset._addGlyph;
+  if (typeof orig !== 'function' || !subset.font?._variationProcessor) return;
+  subset._addGlyph = function (this: any, gid: number) {
+    const glyph = this.font.getGlyph(gid);
+    const commands = glyph.path.commands;
+    if (!commands.length) return orig.call(this, gid);
+    const { buffer: raw, xMin } = encodeSimpleGlyph(commands);
+    // fontkit vuole il proprio tipo Buffer: lo ricaviamo da un glifo vuoto codificato da fontkit
+    const Buf: any = bufferType ??= this.glyphEncoder.encodeSimple({ commands: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 } }, []).constructor;
+    const buffer = typeof Buf?.from === 'function' ? Buf.from(raw) : raw;
+    this.glyf.push(buffer);
+    this.loca.offsets.push(this.offset);
+    this.hmtx.metrics.push({ advance: Math.round(glyph.advanceWidth), bearing: xMin });
+    this.offset += buffer.length;
+    return this.glyf.length - 1;
+  };
+}
+
 class EmbeddedFont {
   ref: PDFRef;
   subset: Subset | null;
@@ -358,6 +516,7 @@ class EmbeddedFont {
     this.ref = doc.context.nextRef();
     // TrueType: sottoinsieme (affidabile). CFF: font intero, CID = indice del glifo
     this.subset = lf.isCFF ? null : lf.font.createSubset();
+    if (this.subset && lf.variable) flattenGlyphs(this.subset);
   }
   use(gid: number, uni: string) {
     let id = this.gidMap.get(gid);
@@ -401,7 +560,7 @@ class EmbeddedFont {
     const f = this.lf.font;
     const scale = 1000 / f.unitsPerEm;
     const tag = Array.from({ length: 6 }, () => String.fromCharCode(65 + Math.floor(Math.random() * 26))).join('');
-    const psName = (f.postscriptName || this.lf.key).replace(/[^\x21-\x7e]|[()<>[\]{}/%#]/g, '');
+    const psName = (this.lf.variable ? this.lf.key : f.postscriptName || this.lf.key).replace(/[^\x21-\x7e]|[()<>[\]{}/%#]/g, '');
     const baseName = subset ? `${tag}+${psName}` : psName;
 
     const fileRef = ctx.register(this.lf.isCFF

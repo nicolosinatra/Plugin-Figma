@@ -4,7 +4,12 @@ import { PDFDocument, PDFName } from 'pdf-lib';
 import * as fs from 'fs';
 
 const JB = '/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-';
+const VF = process.env.VFDIR ?? '';
+const vf = (n: string) => (VF ? fontkit.create(fs.readFileSync(VF + n)) : null) as any;
 const fonts = {
+  nrLight: vf('/nr-light.ttf'),
+  nrBold: vf('/nr-bold.ttf'),
+  nrMedIt: vf('/nr-medit.ttf'),
   monoLight: fontkit.create(fs.readFileSync(JB + 'Light.ttf')),
   monoBold: fontkit.create(fs.readFileSync(JB + 'Bold.ttf')),
   inter: fontkit.create(fs.readFileSync('/usr/share/fonts/opentype/inter/Inter-Regular.otf')),
@@ -17,7 +22,13 @@ const monoLines: Line[] = [
   { font: 'monoBold', text: 'Testo in grassetto con le stesse larghezze', size: 36, x: 60, y: 780, color: '0.1 0.1 0.1' },
   { font: 'monoLight', text: 'Seconda riga leggera: abc xyz 0123456789', size: 36, x: 60, y: 720, color: '0.1 0.1 0.1' },
 ];
-const lines: Line[] = process.env.MONO ? monoLines : [
+const vfLines: Line[] = [
+  { font: 'nrLight', text: 'Portfolio 2026 — àèìòù ÀÉ', size: 90, x: 60, y: 920, color: '0.36 0.22 0.18' },
+  { font: 'nrBold', text: 'Progetti selezionati: identità & UX/UI', size: 40, x: 60, y: 780, color: '0.1 0.1 0.1' },
+  { font: 'nrMedIt', text: 'Corsivo medio, perché sì: 0123456789', size: 40, x: 60, y: 700, color: '0.1 0.1 0.1' },
+  { font: 'nrLight', text: 'Testo leggero di paragrafo con accenti: città, più, già.', size: 28, x: 60, y: 620, color: '0.2 0.2 0.2' },
+];
+const lines: Line[] = VF ? vfLines : process.env.MONO ? monoLines : [
   { font: 'interBold', text: 'nicolò sinatra', display: 'NICOLÒ SINATRA', size: 72, x: 60, y: 940, color: '0.356863 0.219608 0.184314' },
   { font: 'inter', text: 'Designer specializzato in comunicazione visiva, UX/UI', size: 28, x: 60, y: 860, color: '0.1 0.1 0.1' },
   { font: 'inter', text: 'Affinità, ritmo & “tipografia” — 2026 · 1234567890', size: 28, x: 60, y: 820, ls: 1.5, color: '0.8 0.1 0.2', underline: true },

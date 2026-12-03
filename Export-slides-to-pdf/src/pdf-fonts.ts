@@ -73,7 +73,7 @@ export function loadFonts(bytes: Uint8Array): LoadedFont[] {
 // ---------------------------------------------------------------------------
 // Font Type 3 di Figma
 // ---------------------------------------------------------------------------
-interface T3Glyph { code: number; w: number; ink: [number, number, number, number] | null; uni: string }
+interface T3Glyph { code: number; w: number; ink: [number, number, number, number] | null; uni: string; area?: number }
 interface T3Font { fmx: number; fmy: number; widths: Map<number, number>; glyphs: Map<number, T3Glyph> }
 
 function lookup(doc: PDFDocument, o: PDFObject | undefined) {
@@ -194,6 +194,72 @@ function variantsOf(uni: string): string[] {
   return [...set].filter(Boolean);
 }
 
+// ---------------------------------------------------------------------------
+// Area d'inchiostro: distingue i pesi di famiglie a larghezza costante (es. Neue Regrade),
+// dove Light e Regular hanno stessa larghezza e quasi lo stesso ingombro.
+// ---------------------------------------------------------------------------
+interface Contour { area: number; box: Box }
+const CURVE_STEPS = 12;
+
+/** Accumulatore di un contorno: area con la formula di Gauss sui punti (curve appiattite) */
+class ContourAcc {
+  sum = 0; sx = 0; sy = 0; lx = 0; ly = 0; box = emptyBox();
+  constructor(x: number, y: number) { this.sx = this.lx = x; this.sy = this.ly = y; addPt(this.box, x, y); }
+  line(x: number, y: number) { this.sum += this.lx * y - x * this.ly; this.lx = x; this.ly = y; addPt(this.box, x, y); }
+  cubic(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number) {
+    const x0 = this.lx, y0 = this.ly;
+    for (let i = 1; i <= CURVE_STEPS; i++) {
+      const t = i / CURVE_STEPS, u = 1 - t;
+      this.line(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+        u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
+    }
+  }
+  quad(x1: number, y1: number, x2: number, y2: number) {
+    const x0 = this.lx, y0 = this.ly;
+    this.cubic(x0 + (2 / 3) * (x1 - x0), y0 + (2 / 3) * (y1 - y0), x2 + (2 / 3) * (x1 - x2), y2 + (2 / 3) * (y1 - y2), x2, y2);
+  }
+  done(): Contour { return { area: Math.abs((this.sum + (this.lx * this.sy - this.sx * this.ly)) / 2), box: this.box }; }
+}
+
+/** Area netta: i contorni contenuti in un numero dispari di altri contorni sono buchi */
+function netArea(contours: Contour[]): number {
+  let total = 0;
+  for (const c of contours) {
+    if (c.area <= 0) continue;
+    let depth = 0;
+    for (const o of contours) {
+      if (o === c || o.area <= c.area) continue;
+      if (c.box.x0 >= o.box.x0 - 1e-6 && c.box.x1 <= o.box.x1 + 1e-6 && c.box.y0 >= o.box.y0 - 1e-6 && c.box.y1 <= o.box.y1 + 1e-6) depth++;
+    }
+    total += depth % 2 ? -c.area : c.area;
+  }
+  return Math.max(0, total);
+}
+
+const glyphAreaCache = new WeakMap<Font, Map<number, number>>();
+function glyphArea(lf: LoadedFont, glyph: Glyph): number {
+  let m = glyphAreaCache.get(lf.font);
+  if (!m) { m = new Map(); glyphAreaCache.set(lf.font, m); }
+  let a = m.get(glyph.id);
+  if (a !== undefined) return a;
+  const contours: Contour[] = [];
+  let cur: ContourAcc | null = null;
+  for (const c of (glyph.path as any).commands as { command: string; args: number[] }[]) {
+    const v = c.args;
+    if (c.command === 'moveTo') { if (cur) contours.push(cur.done()); cur = new ContourAcc(v[0], v[1]); }
+    else if (!cur) continue;
+    else if (c.command === 'lineTo') cur.line(v[0], v[1]);
+    else if (c.command === 'quadraticCurveTo') cur.quad(v[0], v[1], v[2], v[3]);
+    else if (c.command === 'bezierCurveTo') cur.cubic(v[0], v[1], v[2], v[3], v[4], v[5]);
+    else if (c.command === 'closePath') { contours.push(cur.done()); cur = null; }
+  }
+  if (cur) contours.push(cur.done());
+  const upm = lf.font.unitsPerEm;
+  a = netArea(contours) / (upm * upm);
+  m.set(glyph.id, a);
+  return a;
+}
+
 function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): number {
   const upm = lf.font.unitsPerEm;
   const dw = Math.abs(glyph.advanceWidth / upm - g.w);
@@ -206,7 +272,17 @@ function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): number {
     Math.abs(b.minX / upm - g.ink[0]), Math.abs(b.minY / upm - g.ink[1]),
     Math.abs(b.maxX / upm - g.ink[2]), Math.abs(b.maxY / upm - g.ink[3]),
   );
-  return db > 0.012 ? Infinity : dw * 4 + db;
+  if (db > 0.012) return Infinity;
+  // stesso disegno ⇒ stessa area d'inchiostro (un peso diverso ne cambia l'area anche a parità di larghezza)
+  let da = 0;
+  if (g.area !== undefined) {
+    const a = glyphArea(lf, glyph);
+    if (a > 0 && g.area > 0) {
+      da = Math.abs(a - g.area) / a;
+      if (da > 0.03) return Infinity;
+    }
+  }
+  return dw * 4 + db + da;
 }
 
 /** Glifi candidati di un font per un carattere: forma base, maiuscolo/minuscolo e varianti OpenType */
@@ -418,7 +494,7 @@ interface ShowOp {
   fontRes: string;
   replaceable: boolean;
 }
-interface SubPath { s: number; e: number; box: Box; owner: GlyphInst | null }
+interface SubPath { s: number; e: number; box: Box; owner: GlyphInst | null; acc: ContourAcc | null }
 interface Block { si: number; pathS: number; fillS: number; fillE: number; ctm: Mat; subs: SubPath[] }
 
 export interface FontReport {
@@ -491,22 +567,36 @@ class Rewriter {
           break;
         }
         // --- tracciati ---
-        case 'm':
+        case 'm': {
           if (pathS < 0) pathS = start;
-          cur = { s: start, e: op.e, box: emptyBox(), owner: null };
+          const p0 = pt(v[0], v[1]);
+          cur = { s: start, e: op.e, box: emptyBox(), owner: null, acc: new ContourAcc(...p0) };
           path.push(cur);
-          addPt(cur.box, ...pt(v[0], v[1]));
+          addPt(cur.box, ...p0);
           break;
-        case 'l': case 'c': case 'v': case 'y':
-          if (!cur) { if (pathS < 0) pathS = start; cur = { s: start, e: op.e, box: emptyBox(), owner: null }; path.push(cur); }
-          for (let k = 0; k + 1 < v.length; k += 2) addPt(cur.box, ...pt(v[k], v[k + 1]));
+        }
+        case 'l': case 'c': case 'v': case 'y': {
+          if (!cur) { if (pathS < 0) pathS = start; cur = { s: start, e: op.e, box: emptyBox(), owner: null, acc: null }; path.push(cur); }
+          const ps: [number, number][] = [];
+          for (let k = 0; k + 1 < v.length; k += 2) { const q = pt(v[k], v[k + 1]); ps.push(q); addPt(cur.box, ...q); }
+          const a = cur.acc;
+          if (a) {
+            if (op.v === 'l' && ps.length >= 1) a.line(...ps[0]);
+            else if (op.v === 'c' && ps.length >= 3) a.cubic(...ps[0], ...ps[1], ...ps[2]);
+            else if (op.v === 'v' && ps.length >= 2) a.cubic(a.lx, a.ly, ...ps[0], ...ps[1]);
+            else if (op.v === 'y' && ps.length >= 2) a.cubic(...ps[0], ...ps[1], ...ps[1]);
+          }
           cur.e = op.e;
           break;
-        case 'h': if (cur) cur.e = op.e; break;
+        }
+        case 'h': if (cur) { cur.e = op.e; cur.acc?.line(cur.acc.sx, cur.acc.sy); } break;
         case 're': {
           if (pathS < 0) pathS = start;
-          const r: SubPath = { s: start, e: op.e, box: emptyBox(), owner: null };
-          for (const [x, y] of [[v[0], v[1]], [v[0] + v[2], v[1]], [v[0], v[1] + v[3]], [v[0] + v[2], v[1] + v[3]]]) addPt(r.box, ...pt(x, y));
+          const r: SubPath = { s: start, e: op.e, box: emptyBox(), owner: null, acc: null };
+          const corners = [[v[0], v[1]], [v[0] + v[2], v[1]], [v[0] + v[2], v[1] + v[3]], [v[0], v[1] + v[3]]].map(([x, y]) => pt(x, y));
+          for (const q of corners) addPt(r.box, ...q);
+          r.acc = new ContourAcc(...corners[0]);
+          for (const q of corners.slice(1)) r.acc.line(...q);
           path.push(r);
           cur = null;
           break;
@@ -612,6 +702,7 @@ class Rewriter {
     for (const g of inked) {
       const blocks = new Set(g.subs.map((s) => subBlock.get(s)!));
       let measured: [number, number, number, number] | null = null;
+      let area: number | undefined;
       if (g.subs.length && blocks.size === 1) {
         const u = emptyBox();
         for (const s of g.subs) { addPt(u, s.box.x0, s.box.y0); addPt(u, s.box.x1, s.box.y1); }
@@ -626,9 +717,12 @@ class Rewriter {
         if (geomOk && inv) {
           const gb = boxOf(inv, u.x0, u.y0, u.x1, u.y1);
           measured = [gb.x0, gb.y0, gb.x1, gb.y1];
+          const contours = g.subs.filter((s) => s.acc).map((s) => s.acc!.done());
+          const det = Math.abs(trm![0] * trm![3] - trm![1] * trm![2]);
+          if (contours.length === g.subs.length && det > 0) area = netArea(contours) / det;
         }
       }
-      if (measured) g.cands = this.matcher.matches({ ...g.g, ink: measured });
+      if (measured) g.cands = this.matcher.matches({ ...g.g, ink: measured, area });
       if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, measured, blocks: blocks.size, subs: g.subs.length, m: g.cands.map((x) => x.lf.key) }));
       if (measured && g.cands.length) g.block = [...blocks][0];
       else { for (const s of g.subs) s.owner = null; g.subs = []; }

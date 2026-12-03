@@ -1,8 +1,11 @@
 /// <reference types="@figma/plugin-typings" />
-import { DEFAULT_SETTINGS, Settings, SlideInfo, StoredFont, ToPlugin, ToUI, UsedFont } from './shared';
+import { DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, Settings, SlideInfo, StoredFont, ToPlugin, ToUI, UsedFont } from './shared';
 
 const TMP_MARKER = '⧗ pdf-export-tmp';
-const STORAGE_KEY = 'settings-v1';
+const EDITOR: Editor = figma.editorType === 'slides' ? 'slides' : 'design';
+// impostazioni separate per editor: in Design la pagina di base resta come in Figma
+const STORAGE_KEY = EDITOR === 'slides' ? 'settings-v1' : 'settings-design-v1';
+const DEFAULTS: Settings = EDITOR === 'slides' ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, ...DESIGN_DEFAULTS };
 const FONT_INDEX = 'fonts-index';
 
 figma.showUI(__html__, { width: 380, height: 640, themeColors: true });
@@ -26,28 +29,61 @@ function askUI(msg: { type: 'encode-raster'; bytes: Uint8Array; settings: Settin
 }
 
 // ---------------------------------------------------------------------------
-// Slide
+// Pagine da esportare: le slide (Slides) o i frame di primo livello della pagina (Design)
 // ---------------------------------------------------------------------------
+type Item = (SlideNode | FrameNode | ComponentNode | ComponentSetNode | InstanceNode) & { isSkippedSlide?: boolean };
+
 function flatSlides(): SlideNode[] {
   return figma.getSlideGrid().reduce<SlideNode[]>((acc, row) => acc.concat(row), []);
 }
 
-function selectedSlideIds(): Set<string> {
+const FRAME_TYPES = new Set(['FRAME', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE']);
+
+/** Frame di primo livello della pagina corrente, anche dentro le sezioni, in ordine di lettura */
+function designFrames(): Item[] {
+  const out: Item[] = [];
+  const walk = (nodes: readonly SceneNode[]) => {
+    for (const n of nodes) {
+      if (!n.visible || n.name.startsWith(TMP_MARKER)) continue;
+      if (n.type === 'SECTION') walk(n.children);
+      else if (FRAME_TYPES.has(n.type)) out.push(n as Item);
+    }
+  };
+  walk(figma.currentPage.children);
+  // righe: un frame appartiene alla riga se la sua parte alta cade dentro la riga corrente
+  const box = (n: Item) => n.absoluteBoundingBox ?? { x: n.absoluteTransform[0][2], y: n.absoluteTransform[1][2], width: n.width, height: n.height };
+  const byY = out.map((node) => ({ node, b: box(node) })).sort((a, b) => a.b.y - b.b.y || a.b.x - b.b.x);
+  const rows: { bottom: number; items: typeof byY }[] = [];
+  for (const it of byY) {
+    const row = rows[rows.length - 1];
+    if (row && it.b.y < row.bottom) { row.items.push(it); row.bottom = Math.max(row.bottom, it.b.y + it.b.height / 2); }
+    else rows.push({ bottom: it.b.y + it.b.height / 2, items: [it] });
+  }
+  return rows.flatMap((r) => r.items.sort((a, b) => a.b.x - b.b.x).map((it) => it.node));
+}
+
+function exportItems(): Item[] {
+  return EDITOR === 'slides' ? flatSlides() : designFrames();
+}
+
+function selectedItemIds(items: Item[]): Set<string> {
+  const all = new Set(items.map((n) => n.id));
   const ids = new Set<string>();
   for (const n of figma.currentPage.selection) {
     let cur: BaseNode | null = n;
-    while (cur && cur.type !== 'SLIDE') cur = cur.parent;
+    while (cur && !all.has(cur.id)) cur = cur.parent;
     if (cur) ids.add(cur.id);
   }
   return ids;
 }
 
 function slideInfos(): SlideInfo[] {
-  const sel = selectedSlideIds();
-  return flatSlides().map((s, i) => ({
+  const items = exportItems();
+  const sel = selectedItemIds(items);
+  return items.map((s, i) => ({
     index: i + 1,
     name: s.name,
-    skipped: s.isSkippedSlide,
+    skipped: !!s.isSkippedSlide,
     selected: sel.has(s.id),
     width: s.width,
     height: s.height,
@@ -71,9 +107,9 @@ export function parseRange(text: string, max: number): Set<number> {
   return out;
 }
 
-function pickSlides(s: Settings): SlideNode[] {
-  const all = flatSlides();
-  const sel = selectedSlideIds();
+function pickSlides(s: Settings): Item[] {
+  const all = exportItems();
+  const sel = selectedItemIds(all);
   const custom = s.range === 'custom' ? parseRange(s.customRange, all.length) : null;
   return all.filter((slide, i) => {
     if (s.range === 'selection' && !sel.has(slide.id)) return false;
@@ -84,7 +120,7 @@ function pickSlides(s: Settings): SlideNode[] {
   });
 }
 
-function pageScale(s: Settings, slide: SlideNode) {
+function pageScale(s: Settings, slide: Item) {
   return s.pageWidthPt > 0 ? s.pageWidthPt / slide.width : 1;
 }
 
@@ -93,7 +129,7 @@ function pageScale(s: Settings, slide: SlideNode) {
 // ---------------------------------------------------------------------------
 async function usedFonts(): Promise<UsedFont[]> {
   const map = new Map<string, UsedFont>();
-  for (const slide of flatSlides()) {
+  for (const slide of exportItems()) {
     for (const t of slide.findAllWithCriteria({ types: ['TEXT'] })) {
       for (const seg of t.getStyledTextSegments(['fontName'])) {
         const key = `${seg.fontName.family}|${seg.fontName.style}`;
@@ -134,7 +170,7 @@ async function removeFont(name: string) {
 let cancelled = false;
 
 function cleanupTemp() {
-  for (const s of flatSlides()) if (s.name.startsWith(TMP_MARKER)) s.remove();
+  if (EDITOR === 'slides') for (const s of flatSlides()) if (s.name.startsWith(TMP_MARKER)) s.remove();
   for (const n of figma.currentPage.children) if (n.name.startsWith(TMP_MARKER)) n.remove();
 }
 
@@ -144,7 +180,7 @@ async function runExport(s: Settings) {
 
   const slides = pickSlides(s);
   if (!slides.length) {
-    post({ type: 'error', message: 'Nessuna slide da esportare con le impostazioni scelte.' });
+    post({ type: 'error', message: `Nessun${EDITOR === 'slides' ? 'a slide' : ' frame'} da esportare con le impostazioni scelte.` });
     return;
   }
 
@@ -155,7 +191,7 @@ async function runExport(s: Settings) {
     }
     const slide = slides[i];
     const k = pageScale(s, slide);
-    post({ type: 'progress', done: i, total: slides.length, label: `Slide ${i + 1}/${slides.length}: ${slide.name}` });
+    post({ type: 'progress', done: i, total: slides.length, label: `${EDITOR === 'slides' ? 'Slide' : 'Frame'} ${i + 1}/${slides.length}: ${slide.name}` });
 
     if (s.mode === 'raster') {
       const inches = (slide.width * k) / 72;
@@ -163,13 +199,13 @@ async function runExport(s: Settings) {
       const png = await slide.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
       const res = await askUI({ type: 'encode-raster', bytes: png, settings: s });
       if (!res.bytes) throw new Error(res.error || 'Codifica immagine non riuscita');
-      post({ type: 'slide-raster', order: i, bytes: res.bytes, mime: res.mime || 'image/jpeg', width: slide.width * k, height: slide.height * k });
+      post({ type: 'slide-raster', order: i, name: slide.name, bytes: res.bytes, mime: res.mime || 'image/jpeg', width: slide.width * k, height: slide.height * k });
       continue;
     }
 
     // Vettoriale: export nativo di Figma; le immagini vengono ottimizzate dopo, nel PDF
     const pdf = await slide.exportAsync({ format: 'PDF' });
-    post({ type: 'slide-pdf', order: i, bytes: pdf, width: slide.width * k, height: slide.height * k });
+    post({ type: 'slide-pdf', order: i, name: slide.name, bytes: pdf, width: slide.width * k, height: slide.height * k });
   }
   post({ type: 'progress', done: slides.length, total: slides.length, label: 'Composizione del PDF…' });
   post({ type: 'export-done', total: slides.length });
@@ -218,11 +254,17 @@ figma.ui.onmessage = async (msg: ToPlugin) => {
 (async () => {
   cleanupTemp();
   const saved = (await figma.clientStorage.getAsync(STORAGE_KEY)) as Partial<Settings> | undefined;
-  post({ type: 'init', slides: slideInfos(), settings: { ...DEFAULT_SETTINGS, ...saved }, docName: figma.root.name });
+  post({ type: 'init', slides: slideInfos(), settings: { ...DEFAULTS, ...saved }, docName: figma.root.name, editor: EDITOR });
   post({ type: 'stored-fonts', files: await storedFonts().catch(() => []) });
   post({ type: 'fonts-used', fonts: await usedFonts().catch(() => []) });
 })();
 
 figma.on('selectionchange', () => {
   post({ type: 'slides', slides: slideInfos() });
+});
+
+// in Design si esportano i frame della pagina aperta
+figma.on('currentpagechange', async () => {
+  post({ type: 'slides', slides: slideInfos() });
+  post({ type: 'fonts-used', fonts: await usedFonts().catch(() => []) });
 });

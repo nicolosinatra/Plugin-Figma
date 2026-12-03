@@ -1,24 +1,36 @@
-# Export Slides to PDF
+# Export to PDF
 
 Tool per l'esportazione di file Pdf da Figma con controllo su compressione e qualità delle immagini
 
-Plugin per **Figma Slides** (nel menu: *Slides PDF Export Pro*) che esporta la presentazione in PDF con controllo su
-qualità e compressione delle immagini, sul modello di *Esporta Adobe PDF → Compressione* di InDesign.
+Plugin per **Figma Slides** e **Figma Design** (nel menu: *Export to PDF*) che esporta le slide o i frame in PDF
+con controllo su qualità e compressione delle immagini, sul modello di *Esporta Adobe PDF → Compressione* di InDesign.
 
 ## Funzioni
 
 | Opzione | Descrizione |
 |---|---|
 | Predefiniti | Dimensione file minima · Qualità schermo · Alta qualità · Qualità tipografica · Personalizzato |
-| Slide | Tutte / Selezione / Intervallo (`1-4, 7, 10-`), slide saltate incluse o escluse |
+| Slide / Frame | Tutte / Selezione / Intervallo (`1-4, 7, 10-`), slide saltate incluse o escluse |
+| File | **Unico PDF** oppure **un PDF per slide/frame** (più file arrivano in un archivio ZIP) |
 | Pagina | Widescreen 13,33×7,5 in, 10 in, larghezza A4/A3, oppure 1 px = 1 pt |
-| Contenuto | **Vettoriale** (testo selezionabile, solo le immagini vengono ottimizzate) o **Rasterizzato** (ogni slide è un'immagine) |
+| Contenuto | **Vettoriale** (testo selezionabile, solo le immagini vengono ottimizzate) o **Rasterizzato** (ogni pagina è un'immagine) |
 | Sottocampionamento | Nessuno / Bicubico / Medio a *X* ppi per immagini superiori a *Y* ppi |
 | Compressione | Automatica (JPEG, PNG se trasparente) / JPEG / ZIP-PNG / Nessuna |
 | Qualità immagine | Minima · Bassa · Media · Alta · Massima + cursore fine |
 | Extra | Ricompressione JPEG delle immagini che Figma scrive senza perdita; unione delle immagini ripetute |
 | Font | **Incorpora i font**: il testo resta testo reale invece di diventare tracciati |
-| Google Fonts | I font usati nelle slide e disponibili su Google Fonts vengono scaricati automaticamente (disattivabile) |
+| Google Fonts | I font usati e disponibili su Google Fonts vengono scaricati automaticamente (disattivabile) |
+
+## Figma Design
+
+Nei file Design il plugin esporta i **frame di primo livello della pagina aperta**, compresi quelli dentro
+le sezioni, i componenti e le istanze (gli elementi nascosti sono esclusi). L'ordine è quello di lettura:
+per righe dall'alto, e in ogni riga da sinistra a destra. *Selezione* prende i frame che contengono
+qualcosa di selezionato. Di base la pagina resta grande come il frame (1 px = 1 pt), e le impostazioni
+vengono ricordate separatamente da quelle delle Slide.
+
+Con *Un PDF per slide/frame* ogni pagina diventa un file con il nome del frame, numerato in ordine
+(es. `01 Copertina.pdf`); se i file sono più di uno vengono scaricati in un unico archivio ZIP.
 
 L'interfaccia segue lo stile di [nsinatra.com](https://nsinatra.com) e si adatta al tema chiaro o scuro di Figma.
 
@@ -26,7 +38,7 @@ L'interfaccia segue lo stile di [nsinatra.com](https://nsinatra.com) e si adatta
 
 L'export PDF nativo di Figma (`exportAsync({ format: 'PDF' })`) non ha parametri di qualità, quindi:
 
-1. Ogni slide viene esportata in PDF con il motore di Figma, **senza modificare il documento**.
+1. Ogni slide o frame viene esportato in PDF con il motore di Figma, **senza modificare il documento**.
 2. Nell'UI i PDF vengono uniti con [pdf-lib](https://pdf-lib.js.org) e scalati alla dimensione pagina scelta.
 3. Le immagini ripetute su più slide diventano un unico oggetto.
 4. Il plugin interpreta i contenuti di ogni pagina per sapere a che dimensione è disegnata ogni immagine,
@@ -46,6 +58,9 @@ Figma scrive i testi nel PDF come **tracciati vettoriali** visibili, più un liv
    (maiuscole/minuscole e varianti OpenType comprese), con un controllo di coerenza per riga;
 4. rimuove i tracciati e scrive al loro posto testo reale con il font incorporato,
    nelle stesse posizioni, con lo stesso colore e lo stesso ordine di sovrapposizione.
+   Il testo è scritto come maschera riempita col colore: così Anteprima e Safari, che ispessiscono
+   il testo con l'ammorbidimento dei font di macOS, lo mostrano identico ai tracciati di Figma,
+   e resta comunque selezionabile e ricercabile.
 
 I font TrueType vengono incorporati in sottoinsieme; quelli OpenType/CFF (.otf) per intero.
 I testi i cui font non sono stati caricati restano tracciati, come nell'export di Figma.
@@ -61,6 +76,12 @@ rispetto alla posizione registrata nel livello invisibile. Il confronto tollera 
 orizzontale uniforme (la forma, la larghezza e l'area devono comunque coincidere) e il testo reale
 viene collocato con lo stesso spostamento. Così una riga non resta mai in parte testo e in parte tracciati.
 
+**Apostrofi, sottolineature e grafiche sovrapposte:** per i segni sopra la linea di base (’ ' - “ ”)
+Figma dichiara l'ingombro in modo diverso, e il plugin ne tiene conto. Se nel riquadro di una lettera
+cadono altri disegni (i pezzi della sottolineatura dei link, forme decorative), il plugin prova a
+escluderli: la lettera viene sostituita solo se ciò che resta coincide col glifo, e i disegni esclusi
+restano al loro posto.
+
 **Font variable (.ttf):** ogni istanza con nome del file (Light, Regular, Bold, Italic…) diventa
 un font a sé. Il plugin incorpora un sottoinsieme con i contorni e le larghezze già interpolati,
 senza hinting. Basta quindi caricare il solo file variable. I variable in formato CFF2 (.otf) non
@@ -75,7 +96,7 @@ solo se ritrova davvero i glifi (larghezza, ingombro e area). Nel resoconto fina
 ## Google Fonts
 
 Con l'opzione *Scarica automaticamente da Google Fonts i font mancanti* (attiva di default), per ogni
-font usato nelle slide e non caricato il plugin cerca la famiglia nel repository pubblico
+font usato nelle slide o nei frame e non caricato il plugin cerca la famiglia nel repository pubblico
 [github.com/google/fonts](https://github.com/google/fonts), senza chiavi API:
 
 1. legge il `METADATA.pb` della famiglia (cartelle `ofl/`, `apache/`, `ufl/`);
@@ -101,7 +122,7 @@ npm install
 npm run build      # oppure: npm run watch
 ```
 
-In Figma desktop: apri un file Slides → *Plugins → Development → Import plugin from manifest…* → scegli `manifest.json` di questa cartella.
+In Figma desktop: apri un file Slides o Design → *Plugins → Development → Import plugin from manifest…* → scegli `manifest.json` di questa cartella.
 La cartella `dist/` è già compilata e inclusa: per usare il plugin non serve eseguire `npm`.
 
 Struttura:
@@ -112,4 +133,5 @@ Struttura:
 - `src/pdf-optimize.ts` – ricompressione delle immagini nel PDF e deduplica
 - `src/pdf-fonts.ts`, `src/content.ts` – sostituzione dei tracciati con testo reale e font incorporati
 - `src/google-fonts.ts` – ricerca e download dei font dal repository di Google Fonts
+- `src/zip.ts` – archivio ZIP per l'export in PDF separati
 - `build.mjs` – build esbuild; l'UI viene inlinata in `dist/ui.html`

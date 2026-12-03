@@ -1,5 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
-import { DEFAULT_SETTINGS, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
+import { DEFAULT_SETTINGS, Editor, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
+import { zipStore } from './zip';
 import { embedRealFonts, LoadedFont, loadFonts } from './pdf-fonts';
 import { downloadFont, findGoogleFont } from './google-fonts';
 import { encodeRaster } from './imaging';
@@ -19,6 +20,9 @@ const PRESET_KEYS: (keyof Settings)[] = ['mode', 'downsample', 'targetPpi', 'thr
 let settings: Settings = { ...DEFAULT_SETTINGS };
 let slides: SlideInfo[] = [];
 let docName = 'Presentazione';
+let editor: Editor = 'slides';
+/** "slide" o "frame" (invariabili al plurale) */
+const noun = () => (editor === 'slides' ? 'slide' : 'frame');
 let busy = false;
 
 // --- font caricati dall'utente ---
@@ -141,6 +145,7 @@ function render() {
   const s = settings;
   document.querySelectorAll<HTMLInputElement>('input[name=range]').forEach((r) => (r.checked = r.value === s.range));
   document.querySelectorAll<HTMLInputElement>('input[name=mode]').forEach((r) => (r.checked = r.value === s.mode));
+  document.querySelectorAll<HTMLInputElement>('input[name=grouping]').forEach((r) => (r.checked = r.value === s.grouping));
   $('customRange').value = s.customRange;
   $('includeSkipped').checked = s.includeSkipped;
   $<HTMLSelectElement>('pageWidthPt').value = String(s.pageWidthPt);
@@ -177,6 +182,7 @@ function read(): Settings {
     embedFonts: $('embedFonts').checked,
     googleFonts: $('googleFonts').checked,
     rasterPpi: num('rasterPpi', 150),
+    grouping: (radio('grouping') as Settings['grouping']) ?? 'single',
   };
 }
 
@@ -209,6 +215,11 @@ function syncDependent() {
   $('modeHint').textContent = raster
     ? 'Ogni slide diventa un’unica immagine: file prevedibile, ma testo non selezionabile.'
     : 'Testo e forme restano vettoriali; solo le immagini vengono sottocampionate e compresse.';
+  $('itemsLabel').textContent = editor === 'slides' ? 'Slide' : 'Frame';
+  $('separateLabel').textContent = `Un PDF per ${noun()}`;
+  $('groupingHint').textContent = s.grouping === 'separate'
+    ? `Ogni ${noun()} diventa un PDF con il suo nome; se sono più di uno vengono scaricati in un archivio ZIP.`
+    : editor === 'slides' ? 'Tutte le slide in un unico PDF, una per pagina.' : 'Tutti i frame in un unico PDF, uno per pagina.';
   updateCount();
 }
 
@@ -220,7 +231,9 @@ function updateCount() {
   if (settings.range === 'all') n = settings.includeSkipped ? total : total - skipped;
   if (settings.range === 'selection') n = sel;
   if (settings.range === 'custom') n = parseRangeCount(settings.customRange, total);
-  $('slideCount').textContent = `${n} di ${total} slide verranno esportate` + (skipped ? ` · ${skipped} saltate` : '') + (sel ? ` · ${sel} selezionate` : '');
+  $('slideCount').textContent = editor === 'slides'
+    ? `${n} di ${total} slide verranno esportate` + (skipped ? ` · ${skipped} saltate` : '') + (sel ? ` · ${sel} selezionate` : '')
+    : (total ? `${n} di ${total} frame della pagina verranno esportati` + (sel ? ` · ${sel} selezionati` : '') : 'Nessun frame in questa pagina');
   $('includeSkipped').closest('label')!.classList.toggle('hidden', settings.range !== 'all' || !skipped);
   if (!busy) ($('export') as HTMLButtonElement).disabled = n === 0;
 }
@@ -261,8 +274,8 @@ document.querySelector('main')!.addEventListener('change', onChange);
 // Export
 // ---------------------------------------------------------------------------
 type Part =
-  | { kind: 'pdf'; bytes: Uint8Array; width: number; height: number }
-  | { kind: 'raster'; bytes: Uint8Array; mime: string; width: number; height: number };
+  | { kind: 'pdf'; name: string; bytes: Uint8Array; width: number; height: number }
+  | { kind: 'raster'; name: string; bytes: Uint8Array; mime: string; width: number; height: number };
 let parts: Part[] = [];
 
 function setStatus(text: string, err = false) {
@@ -298,8 +311,8 @@ async function assemble() {
   const s = settings;
   const out = await PDFDocument.create();
   out.setTitle(docName);
-  out.setCreator('Figma Slides');
-  out.setProducer('Slides PDF Export Pro');
+  out.setCreator(editor === 'slides' ? 'Figma Slides' : 'Figma');
+  out.setProducer('Export to PDF');
 
   for (const p of parts) {
     if (p.kind === 'pdf') {
@@ -342,8 +355,36 @@ async function assemble() {
   }
 
   setStatus('Salvataggio…');
-  const bytes = await out.save({ useObjectStreams: true });
-  download(bytes, `${docName.replace(/[\\/:*?"<>|]+/g, '_') || 'Presentazione'}.pdf`);
+  const safe = (n: string) => n.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim() || 'Senza nome';
+  let bytes: Uint8Array;
+  let summary: string;
+  if (s.grouping === 'separate' && parts.length > 1) {
+    // ogni pagina in un PDF a sé: font e immagini sono già stati elaborati sul documento intero
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    const used = new Set<string>();
+    const pad = String(parts.length).length;
+    for (let i = 0; i < parts.length; i++) {
+      setStatus(`Salvataggio ${i + 1}/${parts.length}…`);
+      const one = await PDFDocument.create();
+      one.setTitle(parts[i].name);
+      one.setCreator(out.getCreator() ?? 'Figma');
+      one.setProducer('Export to PDF');
+      const [page] = await one.copyPages(out, [i]);
+      one.addPage(page);
+      let name = `${String(i + 1).padStart(pad, '0')} ${safe(parts[i].name)}`;
+      for (let k = 2; used.has(name.toLowerCase()); k++) name = `${String(i + 1).padStart(pad, '0')} ${safe(parts[i].name)} ${k}`;
+      used.add(name.toLowerCase());
+      files.push({ name: name + '.pdf', bytes: await one.save({ useObjectStreams: true }) });
+    }
+    bytes = zipStore(files);
+    download(bytes, `${safe(docName)}.zip`, 'application/zip');
+    summary = `✓ ${files.length} PDF in un archivio ZIP, ${fmt(bytes.length)}`;
+  } else {
+    bytes = await out.save({ useObjectStreams: true });
+    const name = s.grouping === 'separate' && parts.length === 1 ? parts[0].name : docName;
+    download(bytes, `${safe(name)}.pdf`);
+    summary = `✓ PDF di ${parts.length} pagine, ${fmt(bytes.length)}`;
+  }
 
   const details: string[] = [];
   if (fontInfo) details.push(fontInfo);
@@ -352,11 +393,11 @@ async function assemble() {
   if (report.masksRemoved) details.push(`${report.masksRemoved} maschere inutili rimosse`);
   if (report.deduped) details.push(`${report.deduped} duplicati uniti`);
   if (report.before) details.push(`immagini ${fmt(report.before)} → ${fmt(report.after)}`);
-  setStatus(`✓ PDF di ${parts.length} pagine, ${fmt(bytes.length)}` + (details.length ? ' · ' + details.join(' · ') : ''));
+  setStatus(summary + (details.length ? ' · ' + details.join(' · ') : ''));
 }
 
-function download(bytes: Uint8Array, name: string) {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+function download(bytes: Uint8Array, name: string, type = 'application/pdf') {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
@@ -376,6 +417,7 @@ window.onmessage = async (ev: MessageEvent) => {
     case 'init':
       slides = msg.slides;
       docName = msg.docName;
+      editor = msg.editor;
       settings = msg.settings;
       render();
       break;
@@ -403,10 +445,10 @@ window.onmessage = async (ev: MessageEvent) => {
       }
       break;
     case 'slide-pdf':
-      parts[msg.order] = { kind: 'pdf', bytes: msg.bytes, width: msg.width, height: msg.height };
+      parts[msg.order] = { kind: 'pdf', name: msg.name, bytes: msg.bytes, width: msg.width, height: msg.height };
       break;
     case 'slide-raster':
-      parts[msg.order] = { kind: 'raster', bytes: msg.bytes, mime: msg.mime, width: msg.width, height: msg.height };
+      parts[msg.order] = { kind: 'raster', name: msg.name, bytes: msg.bytes, mime: msg.mime, width: msg.width, height: msg.height };
       break;
     case 'progress':
       ($('progress') as HTMLProgressElement).value = msg.total ? msg.done / msg.total : 0;

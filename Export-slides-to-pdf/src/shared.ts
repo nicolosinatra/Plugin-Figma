@@ -29,7 +29,13 @@ export interface Settings {
 
   // --- Solo modalità raster ---
   rasterPpi: number;
+
+  /** single: un unico PDF con tutte le pagine; separate: un PDF per slide/frame, in un archivio ZIP */
+  grouping: 'single' | 'separate';
 }
+
+/** Editor in cui gira il plugin: Figma Slides o Figma Design */
+export type Editor = 'slides' | 'design';
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'vector',
@@ -46,13 +52,18 @@ export const DEFAULT_SETTINGS: Settings = {
   embedFonts: true,
   googleFonts: true,
   rasterPpi: 150,
+  grouping: 'single',
 };
+
+/** In Design i frame hanno dimensioni libere: di base la pagina resta come in Figma */
+export const DESIGN_DEFAULTS: Partial<Settings> = { pageWidthPt: 0 };
 
 export interface UsedFont { family: string; style: string; chars: number }
 export interface StoredFont { name: string; bytes: Uint8Array }
 
+/** Una slide (Slides) o un frame di primo livello della pagina (Design) */
 export interface SlideInfo {
-  index: number; // 1-based, ordine di presentazione
+  index: number; // 1-based, ordine di presentazione o di lettura
   name: string;
   skipped: boolean;
   selected: boolean;
@@ -62,14 +73,14 @@ export interface SlideInfo {
 
 // Messaggi plugin -> UI
 export type ToUI =
-  | { type: 'init'; slides: SlideInfo[]; settings: Settings; docName: string }
+  | { type: 'init'; slides: SlideInfo[]; settings: Settings; docName: string; editor: Editor }
   | { type: 'slides'; slides: SlideInfo[] }
   | { type: 'fonts-used'; fonts: UsedFont[] }
   | { type: 'stored-fonts'; files: StoredFont[] }
   | { type: 'font-stored'; name: string; ok: boolean; error?: string }
   | { type: 'encode-raster'; id: number; bytes: Uint8Array; settings: Settings }
-  | { type: 'slide-pdf'; order: number; bytes: Uint8Array; width: number; height: number }
-  | { type: 'slide-raster'; order: number; bytes: Uint8Array; mime: string; width: number; height: number }
+  | { type: 'slide-pdf'; order: number; name: string; bytes: Uint8Array; width: number; height: number }
+  | { type: 'slide-raster'; order: number; name: string; bytes: Uint8Array; mime: string; width: number; height: number }
   | { type: 'progress'; done: number; total: number; label: string }
   | { type: 'export-done'; total: number }
   | { type: 'error'; message: string };

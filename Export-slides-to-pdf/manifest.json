@@ -1,10 +1,10 @@
 {
-  "name": "Slides PDF Export Pro",
+  "name": "Export to PDF",
  "id": "1710330566454763044",
   "api": "1.0.0",
   "main": "dist/code.js",
   "ui": "dist/ui.html",
-  "editorType": ["slides"],
+  "editorType": ["slides", "figma"],
   "documentAccess": "dynamic-page",
   "networkAccess": {
     "allowedDomains": ["https://raw.githubusercontent.com"],

@@ -1137,7 +1137,14 @@ class Rewriter {
 
   private emitText(blk: Block, glyphs: GlyphInst[], fontFor: (lf: LoadedFont) => { res: string; ef: EmbeddedFont }) {
     const inv = invert(blk.ctm) ?? IDENTITY;
-    let out = 'BT\n0 Tr 0 Tc 0 Tw\n';
+    // Il testo fa da maschera (modo 7) e la si riempie con un rettangolo: i visualizzatori di macOS
+    // (Anteprima, Safari) ispessiscono il testo pieno con l'ammorbidimento dei font, mentre un
+    // riempimento resta identico ai tracciati di Figma. Il testo resta selezionabile e ricercabile.
+    const area = emptyBox();
+    for (const g of glyphs) for (const sp of g.subs) { addPt(area, sp.box.x0, sp.box.y0); addPt(area, sp.box.x1, sp.box.y1); }
+    const pad = Math.max(...glyphs.map((g) => g.em)) * 0.25;
+    const r = boxOf(inv, area.x0 - pad, area.y0 - pad, area.x1 + pad, area.y1 + pad);
+    let out = 'q\nBT\n7 Tr 0 Tc 0 Tw\n';
     const segs: GlyphInst[][] = [];
     for (const g of glyphs) {
       const last = segs[segs.length - 1];
@@ -1164,7 +1171,7 @@ class Rewriter {
       }
       out += `/${res} ${fmtNum(op.tfs)} Tf ${fmtNum(op.th * 100)} Tz ${fmtNum(op.ts)} Ts ${tmRel.map(fmtNum).join(' ')} Tm\n[${parts.join('')}] TJ\n`;
     }
-    return out + 'ET\n';
+    return out + `ET\n${[r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0].map(fmtNum).join(' ')} re f\nQ\n`;
   }
 }
 

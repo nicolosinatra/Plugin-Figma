@@ -1,6 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { DEFAULT_SETTINGS, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
 import { embedRealFonts, LoadedFont, loadFonts } from './pdf-fonts';
+import { downloadFont, findGoogleFont } from './google-fonts';
 import { encodeRaster } from './imaging';
 import { emptyReport, optimizePdf } from './pdf-optimize';
 
@@ -21,7 +22,7 @@ let docName = 'Presentazione';
 let busy = false;
 
 // --- font caricati dall'utente ---
-interface FontFile { name: string; fonts: LoadedFont[]; error?: string; size: number; stored?: boolean | string }
+interface FontFile { name: string; fonts: LoadedFont[]; error?: string; size: number; stored?: boolean | string; source?: 'google' }
 const fontFiles = new Map<string, FontFile>();
 let usedFonts: UsedFont[] = [];
 const loadedFonts = () => [...fontFiles.values()].flatMap((f) => f.fonts);
@@ -42,7 +43,7 @@ function renderFonts() {
     el.innerHTML = `<span class="st ${ok ? 'ok' : 'miss'}">${ok ? '✓' : '–'}</span><span class="name"></span><span class="meta"></span>`;
     (el.querySelector('.name') as HTMLElement).textContent = name;
     (el.querySelector('.meta') as HTMLElement).textContent = meta;
-    if (file) {
+    if (file && file.source !== 'google') {
       const b = document.createElement('button');
       b.textContent = '✕';
       b.title = 'Rimuovi';
@@ -55,9 +56,16 @@ function renderFonts() {
     const lf = findLoaded(u);
     if (lf) shown.add(lf);
     const file = lf && [...fontFiles.values()].find((f) => f.fonts.includes(lf));
-    li(!!lf, `${u.family} ${u.style}`, lf ? (lf.variable ? 'variabile' : 'caricato') : `${u.chars} car. · manca`, file);
+    const g = googleState.get(gKey(u));
+    const meta = lf
+      ? (file?.source === 'google' ? 'Google Fonts' : lf.variable ? 'variabile' : 'caricato')
+      : g === 'loading' ? 'download da Google Fonts…'
+        : g === 'error' ? `${u.chars} car. · Google Fonts non raggiungibile`
+          : `${u.chars} car. · manca`;
+    li(!!lf, `${u.family} ${u.style}`, meta, file);
   }
   for (const f of fontFiles.values()) {
+    if (f.source === 'google') continue; // mostrati solo accanto ai font usati
     if (f.error) { li(false, f.name, f.error, f); continue; }
     const rest = f.fonts.filter((lf) => !shown.has(lf));
     const vars = rest.filter((lf) => lf.variable);
@@ -67,8 +75,8 @@ function renderFonts() {
   if (!ul.children.length) li(false, 'Nessun font usato rilevato', '');
 }
 
-async function addFontFile(name: string, bytes: Uint8Array, persist: boolean) {
-  const entry: FontFile = { name, fonts: [], size: bytes.length };
+async function addFontFile(name: string, bytes: Uint8Array, persist: boolean, source?: FontFile['source']) {
+  const entry: FontFile = { name, fonts: [], size: bytes.length, source };
   try {
     entry.fonts = loadFonts(bytes);
     if (!entry.fonts.length) entry.error = 'nessun font nel file';
@@ -77,6 +85,43 @@ async function addFontFile(name: string, bytes: Uint8Array, persist: boolean) {
   }
   fontFiles.set(name, entry);
   if (persist && !entry.error) send({ type: 'store-font', name, bytes });
+  renderFonts();
+}
+
+// --- font mancanti scaricati da Google Fonts ---
+// Non vengono salvati in clientStorage (spazio limitato): si riscaricano a ogni apertura,
+// e di solito arrivano dalla cache del browser.
+type GState = 'loading' | 'done' | 'none' | 'error';
+const googleState = new Map<string, GState>();
+const gKey = (u: UsedFont) => `${u.family}|${u.style}`;
+let googlePending: Promise<void>[] = [];
+
+function fetchMissingFonts() {
+  if (!settings.googleFonts || !settings.embedFonts) return;
+  for (const u of usedFonts) {
+    const st = googleState.get(gKey(u));
+    if (findLoaded(u) || st === 'loading' || st === 'none' || st === 'done') continue;
+    googleState.set(gKey(u), 'loading');
+    googlePending.push((async () => {
+      let state: GState = 'none';
+      try {
+        const f = await findGoogleFont(u.family, u.style);
+        if (f) {
+          const name = 'Google Fonts · ' + f.filename;
+          if (!fontFiles.has(name)) {
+            const bytes = await downloadFont(f);
+            if (!bytes) throw new Error('download');
+            if (!fontFiles.has(name)) await addFontFile(name, bytes, false, 'google');
+          }
+          state = findLoaded(u) ? 'done' : 'none';
+        }
+      } catch {
+        state = 'error';
+      }
+      googleState.set(gKey(u), state);
+      renderFonts();
+    })());
+  }
   renderFonts();
 }
 
@@ -107,6 +152,7 @@ function render() {
   $('quality').value = String(s.quality);
   $('dedupe').checked = s.dedupe;
   $('embedFonts').checked = s.embedFonts;
+  $('googleFonts').checked = s.googleFonts;
   syncDependent();
 }
 
@@ -129,6 +175,7 @@ function read(): Settings {
     quality: parseFloat($('quality').value),
     dedupe: $('dedupe').checked,
     embedFonts: $('embedFonts').checked,
+    googleFonts: $('googleFonts').checked,
     rasterPpi: num('rasterPpi', 150),
   };
 }
@@ -154,6 +201,7 @@ function syncDependent() {
   const lossy = s.compression === 'auto' || s.compression === 'jpeg';
   $('qualityBlock').classList.toggle('hidden', !lossy);
   $('qualityVal').textContent = Math.round(s.quality * 100) + '%';
+  { const q = $<HTMLInputElement>('quality'); const p = (s.quality - +q.min) / (+q.max - +q.min); q.style.setProperty('--p', (p * 100).toFixed(1) + '%'); }
   const qp = $<HTMLSelectElement>('qualityPreset');
   const opts = Array.from(qp.options).map((o) => parseFloat(o.value));
   qp.value = String(opts.reduce((a, b) => (Math.abs(b - s.quality) < Math.abs(a - s.quality) ? b : a)));
@@ -202,6 +250,7 @@ function onChange(e: Event) {
     settings = read();
     syncDependent();
   }
+  if (t.id === 'googleFonts' || t.id === 'embedFonts') fetchMissingFonts();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => send({ type: 'save-settings', settings }), 400);
 }
@@ -235,6 +284,8 @@ const fmt = (n: number) => (n > 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' M
 
 $('export').addEventListener('click', () => {
   settings = read();
+  for (const [k, v] of googleState) if (v === 'error') googleState.delete(k);
+  fetchMissingFonts();
   parts = [];
   setBusy(true);
   setStatus('Preparazione…');
@@ -268,6 +319,11 @@ async function assemble() {
   }
 
   let fontInfo = '';
+  if (s.mode === 'vector' && s.embedFonts && googlePending.length) {
+    setStatus('Download dei font da Google Fonts…');
+    await Promise.all(googlePending);
+    googlePending = [];
+  }
   if (s.mode === 'vector' && s.embedFonts && loadedFonts().length) {
     const fr = await embedRealFonts(out, loadedFonts(), (done, total) => {
       ($('progress') as HTMLProgressElement).value = total ? done / total : 1;
@@ -330,6 +386,7 @@ window.onmessage = async (ev: MessageEvent) => {
     case 'fonts-used':
       usedFonts = msg.fonts;
       renderFonts();
+      fetchMissingFonts();
       break;
     case 'stored-fonts':
       for (const f of msg.files) await addFontFile(f.name, f.bytes, false);

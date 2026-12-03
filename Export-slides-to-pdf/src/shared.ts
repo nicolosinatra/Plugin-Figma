@@ -24,6 +24,8 @@ export interface Settings {
   dedupe: boolean;
   /** Sostituisce il testo "a tracciati" di Figma con testo reale e font incorporati */
   embedFonts: boolean;
+  /** Scarica da Google Fonts (github.com/google/fonts) i font usati che non sono stati caricati */
+  googleFonts: boolean;
 
   // --- Solo modalità raster ---
   rasterPpi: number;
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 0.8,
   dedupe: true,
   embedFonts: true,
+  googleFonts: true,
   rasterPpi: 150,
 };
 

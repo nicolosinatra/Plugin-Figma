@@ -1,10 +1,13 @@
 {
   "name": "Slides PDF Export Pro",
-  "id": "slides-pdf-export-pro",
+ "id": "1710330566454763044",
   "api": "1.0.0",
   "main": "dist/code.js",
   "ui": "dist/ui.html",
   "editorType": ["slides"],
   "documentAccess": "dynamic-page",
-  "networkAccess": { "allowedDomains": ["none"] }
+  "networkAccess": {
+    "allowedDomains": ["https://raw.githubusercontent.com"],
+    "reasoning": "Scarica dal repository pubblico github.com/google/fonts i font di Google Fonts usati nelle slide, per incorporarli nel PDF come testo reale."
+  }
 }

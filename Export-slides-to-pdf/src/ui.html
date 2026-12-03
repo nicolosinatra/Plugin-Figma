@@ -3,62 +3,137 @@
 <head>
 <meta charset="utf-8" />
 <style>
+  /* Palette e tipografia di nsinatra.com (css/style.css) */
   :root {
-    --bg: var(--figma-color-bg, #fff);
-    --bg2: var(--figma-color-bg-secondary, #f5f5f5);
-    --fg: var(--figma-color-text, #1e1e1e);
-    --fg2: var(--figma-color-text-secondary, #6b6b6b);
-    --border: var(--figma-color-border, #e6e6e6);
-    --accent: var(--figma-color-bg-brand, #0d99ff);
-    --accent-fg: var(--figma-color-text-onbrand, #fff);
-    --danger: var(--figma-color-text-danger, #e03e1a);
+    --bg: #fafafa;          /* --color-background */
+    --fg: #5B382F;          /* --color-txt */
+    --fg2: #735248;         /* secondario pieno: 6.6:1 su --bg */
+    --line: #5B382F;        /* filetti 1px */
+    --soft: rgba(91, 56, 47, .18);
+    --accent: #88C7FF;      /* --color-accent */
+    --ink: #88C7FF;         /* checkbox (segno scuro automatico) */
+    --edge: #26150B;        /* bordo di slider e maniglia */
+    --track: #26150B;       /* traccia vuota dello slider */
+    --focus: #26150B;       /* l'azzurro su fondo chiaro è solo 1.7:1 */
+    --btn: #5B382F;         /* pulsanti e opzioni attive: marrone */
+    --btn-hover: #26150B;
+    --btn-fg: #fafafa;      /* 9.8:1 su --btn */
+    --cta: #88C7FF;         /* Esporta PDF e slider: azzurro */
+    --cta-hover: #6ab4f5;
+    --cta-off: #dceeff;
+    --cta-fg: #26150B;      /* 9.8:1 su --cta */
+    --ok: #26150B;
+    --danger: #c2410c;
+    color-scheme: light;
+  }
+  /* Tema scuro di Figma: fondo scuro, testo e filetti chiari, pulsanti bianchi */
+  html.figma-dark {
+    --bg: #26150B;
+    --fg: #fafafa;
+    --fg2: #ededed;
+    --line: #fafafa;
+    --soft: rgba(250, 250, 250, .18);
+    --focus: #88C7FF;
+    --btn: #fafafa;
+    --btn-hover: #d9d3d1;
+    --btn-fg: #26150B;
+    --track: #fafafa;
+    --ok: #88C7FF;
+    --danger: #ff9b7a;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 11px/1.4 Inter, system-ui, sans-serif; color: var(--fg); background: var(--bg); }
-  main { padding: 12px 14px 80px; }
-  h2 { font-size: 11px; font-weight: 600; margin: 16px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg2); }
-  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
+  body {
+    margin: 0; font: 500 13px/1.3 'Neue Regrade', Arial, sans-serif;
+    color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: var(--accent); color: #26150B; }
+  main { padding: 14px 14px 96px; }
+  b { font-weight: 600; }
+  i { font-style: italic; }
+  /* Come .new-section del sito: filetto sopra, maiuscolo */
+  h2 {
+    font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .02em;
+    margin: 22px 0 8px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--fg);
+  }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
   .row > label:first-child { min-width: 92px; color: var(--fg2); }
   select, input[type=number], input[type=text] {
-    font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border);
-    border-radius: 4px; padding: 4px 6px; min-width: 0;
+    font: inherit; color: var(--fg); background: transparent;
+    border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+    padding: 4px 0; min-width: 0; outline: none;
   }
-  select { flex: 1; }
-  input[type=number] { width: 62px; }
+  select {
+    flex: 1; appearance: none; cursor: pointer; padding-right: 16px;
+    text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+    background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 5px center / 5px 5px no-repeat,
+                linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0 center / 5px 5px no-repeat;
+  }
+  select option { color: #26150B; background: #fafafa; }
+  select:focus, input[type=number]:focus, input[type=text]:focus { border-bottom-color: var(--focus); box-shadow: 0 1px 0 var(--focus); }
+  input[type=number] { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
   input[type=text] { flex: 1; }
-  input[type=range] { flex: 1; accent-color: var(--accent); }
-  .seg { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; flex: 1; }
-  .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; }
+  input::placeholder { color: var(--fg2); }
+  input[type=range] { flex: 1; appearance: none; height: 14px; margin: 0; background: transparent; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 6px; border: 1px solid var(--edge); border-radius: 3px;
+    background: linear-gradient(to right, var(--cta) var(--p, 50%), var(--track) var(--p, 50%));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+    background: var(--cta); border: 1px solid var(--edge);
+  }
+  input[type=checkbox] { accent-color: var(--ink); width: 16px; height: 16px; flex: none; }
+  .seg { display: flex; border: 1px solid var(--line); flex: 1; }
+  .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; transition: background .2s ease, color .2s ease; }
+  .seg label + label { border-left: 1px solid var(--line); }
+  .seg label:hover { background: var(--soft); }
   .seg input { display: none; }
-  .seg label:has(input:checked) { background: var(--accent); color: var(--accent-fg); }
-  .box { background: var(--bg2); border-radius: 6px; padding: 8px 10px; }
-  .hint { color: var(--fg2); font-size: 10.5px; margin: 4px 0 0; }
-  .check { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; cursor: pointer; }
-  .check input { margin: 1px 0 0; }
+  .seg label:has(input:checked) { background: var(--btn); color: var(--btn-fg); font-weight: 600; }
+  .box { padding: 0; }
+  .hint { color: var(--fg2); font-size: 12px; line-height: 1.3; margin: 4px 0 0; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; cursor: pointer; }
+  .check input { margin: 0; }
+  .row.wide { gap: 16px; }
+  .row.wide > select { flex: 1; }
+  .row.end > select { flex: 0 0 232px; margin-left: auto; }
+  .unit { display: inline-flex; align-items: center; gap: 8px; }
   .hidden { display: none !important; }
   footer {
-    position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: var(--bg);
-    border-top: 1px solid var(--border);
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px 12px; background: var(--bg);
+    border-top: 1px solid var(--line);
   }
   .actions { display: flex; gap: 8px; }
-  button { font: inherit; font-weight: 600; border-radius: 6px; padding: 8px 12px; cursor: pointer; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
-  button.primary { flex: 1; background: var(--accent); color: var(--accent-fg); border-color: transparent; }
-  button:disabled { opacity: .5; cursor: default; }
-  progress { width: 100%; height: 4px; margin-bottom: 6px; accent-color: var(--accent); }
-  #status { color: var(--fg2); margin-bottom: 6px; min-height: 15px; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 0; padding: 9px 12px; cursor: pointer;
+    border: 1px solid var(--btn); background: var(--btn); color: var(--btn-fg);
+    transition: background .2s ease, border-color .2s ease;
+  }
+  button:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+  button:disabled, button:disabled:hover { cursor: default; opacity: .6; background: var(--btn); border-color: var(--btn); }
+  button.primary { flex: 1; text-transform: uppercase; letter-spacing: .02em; background: var(--cta); border-color: var(--cta); color: var(--cta-fg); }
+  button.primary:hover { background: var(--cta-hover); border-color: var(--cta-hover); }
+  button.primary:disabled, button.primary:disabled:hover { opacity: 1; background: var(--cta-off); border-color: var(--cta-off); }
+  progress { width: 100%; height: 3px; margin-bottom: 8px; appearance: none; border: 0; background: var(--soft); display: block; }
+  progress::-webkit-progress-bar { background: var(--soft); }
+  progress::-webkit-progress-value { background: var(--focus); }
+  #status { color: var(--fg2); margin-bottom: 8px; min-height: 15px; }
   #status.err { color: var(--danger); }
   #summary { font-variant-numeric: tabular-nums; }
-  #fontList { list-style: none; margin: 6px 0; padding: 0; }
-  #fontList li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--border); }
-  #fontList li:last-child { border-bottom: 0; }
+  #fontList { list-style: none; margin: 8px 0; padding: 0; border-top: 1px solid var(--soft); }
+  #fontList:empty { display: none; }
+  #fontList li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--soft); }
   #fontList .st { width: 14px; text-align: center; font-weight: 700; }
-  #fontList .ok { color: #14ae5c; }
+  #fontList .ok { color: var(--ok); }
   #fontList .miss { color: var(--fg2); }
   #fontList .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #fontList .meta { color: var(--fg2); font-size: 10px; }
+  #fontList .meta { color: var(--fg2); font-size: 11px; }
   #fontList button { padding: 0 6px; font-weight: 400; border: 0; background: none; color: var(--fg2); cursor: pointer; }
-  .drop { display: block; border: 1px dashed var(--border); border-radius: 6px; padding: 10px; text-align: center; color: var(--fg2); cursor: pointer; }
-  .drop.over { border-color: var(--accent); color: var(--fg); background: var(--bg); }
+  #fontList button:hover { color: var(--fg); }
+  .drop { display: block; border: 1px dotted var(--line); padding: 14px 10px; text-align: center; color: var(--fg2); cursor: pointer; transition: background .2s ease; }
+  .drop:hover { background: var(--soft); }
+  .drop.over { border-style: solid; border-color: var(--focus); color: var(--fg); background: rgba(136, 199, 255, .18); }
+  .drop u { text-underline-offset: 2px; }
   .drop input { display: none; }
 </style>
 </head>
@@ -112,14 +187,15 @@
   <div id="textSection">
     <h2>Testo e font</h2>
     <div class="box">
-      <label class="check"><input type="checkbox" id="embedFonts" /><span><b>Incorpora i font</b> — il testo resta testo (come InDesign/Affinity) invece di essere convertito in tracciati</span></label>
+      <label class="check"><input type="checkbox" id="embedFonts" /><span>Incorpora i font — il testo resta testo (come InDesign/Affinity) invece di essere convertito in tracciati</span></label>
       <div id="fontsBlock">
+        <label class="check"><input type="checkbox" id="googleFonts" /><span>Scarica automaticamente da Google Fonts i font mancanti</span></label>
         <ul id="fontList"></ul>
         <label id="drop" class="drop">
           <input type="file" id="fontFiles" multiple accept=".otf,.ttf,.ttc,.woff,.woff2" />
           <span>Trascina qui i file dei font (.otf, .ttf) o <u>sfoglia</u></span>
         </label>
-        <p class="hint">Un plugin non può leggere i font installati: caricali una volta e verranno ricordati. Su Mac li trovi in Libro Font → tasto destro → «Mostra nel Finder». I testi con font non caricati restano tracciati, come ora.</p>
+        <p class="hint">Un plugin non può leggere i font installati: caricali una volta e verranno ricordati. Su Mac li trovi in <i>Libro Font</i> &gt; <i>tasto destro</i> &gt; <i>Mostra nel Finder</i>. I font gratuiti di Google Fonts vengono scaricati da soli. I testi con font non disponibili restano tracciati, come ora.</p>
       </div>
     </div>
   </div>
@@ -127,24 +203,24 @@
   <h2>Compressione immagini</h2>
   <div class="box">
     <div id="vectorOpts">
-      <div class="row">
-        <select id="downsample" style="flex:1.4">
+      <div class="row wide">
+        <select id="downsample">
           <option value="none">Nessun sottocampionamento</option>
           <option value="bicubic">Sottocampionamento bicubico a</option>
           <option value="average">Sottocampionamento medio a</option>
         </select>
-        <input type="number" id="targetPpi" min="36" max="2400" step="1" /> ppi
+        <span class="unit"><input type="number" id="targetPpi" min="36" max="2400" step="1" /> ppi</span>
       </div>
-      <div class="row" id="thresholdRow">
+      <div class="row wide" id="thresholdRow">
         <span style="color:var(--fg2)">per immagini superiori a</span>
-        <input type="number" id="thresholdPpi" min="36" max="4800" step="1" /> ppi
+        <span class="unit"><input type="number" id="thresholdPpi" min="36" max="4800" step="1" /> ppi</span>
       </div>
     </div>
     <div class="row hidden" id="rasterOpts">
       <label for="rasterPpi">Risoluzione</label>
       <input type="number" id="rasterPpi" min="36" max="600" step="1" /> ppi
     </div>
-    <div class="row">
+    <div class="row wide end">
       <label for="compression">Compressione</label>
       <select id="compression">
         <option value="auto">Automatica (JPEG, PNG se trasparente)</option>
@@ -154,7 +230,7 @@
       </select>
     </div>
     <div id="qualityBlock">
-      <div class="row">
+      <div class="row wide end">
         <label for="qualityPreset">Qualità immagine</label>
         <select id="qualityPreset">
           <option value="0.25">Minima</option>

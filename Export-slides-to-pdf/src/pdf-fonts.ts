@@ -32,6 +32,8 @@ export interface LoadedFont {
   variable: boolean;
   /** File OpenType completo (necessario per incorporare i font CFF senza sottoinsieme) */
   sfnt: Uint8Array | null;
+  /** Solo istanze di font variable: il font di partenza, per crearne altre (pesi intermedi) */
+  vf?: { base: any; family: string; psFamily: string; coords: Record<string, number> };
 }
 
 function fontName(f: any, ...keys: string[]): string | null {
@@ -125,16 +127,22 @@ function variableInstances(f: any): LoadedFont[] {
   const out: LoadedFont[] = [];
   const seen = new Set<string>();
   const add = (style: string, coords: Record<string, number> | null) => {
-    const key = `${psFamily}-${style.replace(/[^A-Za-z0-9]+/g, '')}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    const font = coords ? f.getVariation(coords) : f;
-    font.createSubset().includeGlyph(Math.min(1, font.numGlyphs - 1));
-    out.push({ key, family, style, font, isCFF: false, variable: true, sfnt: null });
+    const lf = makeInstance(f, family, psFamily, style, coords);
+    if (seen.has(lf.key)) return;
+    seen.add(lf.key);
+    out.push(lf);
   };
   for (const [style, coords] of Object.entries(named)) add(style, coords);
   if (!out.length) add(fontName(f, 'preferredSubfamily') || f.subfamilyName || 'Regular', null);
   return out;
+}
+
+function makeInstance(base: any, family: string, psFamily: string, style: string, coords: Record<string, number> | null): LoadedFont {
+  const key = `${psFamily}-${style.replace(/[^A-Za-z0-9]+/g, '')}`;
+  const font = coords ? base.getVariation(coords) : base;
+  font.createSubset().includeGlyph(Math.min(1, font.numGlyphs - 1));
+  const defaults = Object.fromEntries(Object.entries(base.variationAxes ?? {}).map(([k, a]: [string, any]) => [k, a.default]));
+  return { key, family, style, font, isCFF: false, variable: true, sfnt: null, vf: { base, family, psFamily, coords: { ...defaults, ...coords } } };
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +254,8 @@ function analyzeType3(doc: PDFDocument, f: PDFDict): T3Font | null {
 // ---------------------------------------------------------------------------
 // Abbinamento glifo Type 3 -> glifo del font reale
 // ---------------------------------------------------------------------------
-interface Match { lf: LoadedFont; gid: number; score: number }
+/** dx: spostamento orizzontale (em) del disegno di Figma rispetto all'origine del glifo, es. per la spaziatura */
+interface Match { lf: LoadedFont; gid: number; score: number; dx: number }
 
 const FEATURE_TRIES = ['tnum', 'lnum', 'pnum', 'onum', 'case', 'smcp', 'c2sc', 'zero', 'salt',
   'ss01', 'ss02', 'ss03', 'ss04', 'ss05', 'ss06', 'ss07', 'ss08', 'ss09', 'ss10', 'sups', 'subs'];
@@ -327,29 +336,38 @@ function glyphArea(lf: LoadedFont, glyph: Glyph): number {
   return a;
 }
 
-function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): number {
+const NO_MATCH = { score: Infinity, dx: 0 };
+/** Massimo spostamento orizzontale accettato tra il disegno di Figma e l'origine del glifo (em) */
+const MAX_SHIFT = 0.06;
+
+function scoreGlyph(g: T3Glyph, lf: LoadedFont, glyph: Glyph): { score: number; dx: number } {
   const upm = lf.font.unitsPerEm;
   const dw = Math.abs(glyph.advanceWidth / upm - g.w);
-  if (dw > 0.003) return Infinity;
+  if (dw > 0.003) return NO_MATCH;
   const b = glyph.bbox;
   const hasInk = Number.isFinite(b.minX) && b.maxX > b.minX && b.maxY > b.minY;
-  if (!g.ink) return hasInk ? Infinity : dw * 4;
-  if (!hasInk) return Infinity;
+  if (!g.ink) return hasInk ? NO_MATCH : { score: dw * 4, dx: 0 };
+  if (!hasInk) return NO_MATCH;
+  // Con la spaziatura tra le lettere Figma può disegnare il glifo spostato rispetto all'origine
+  // del livello invisibile: si confronta la forma a meno di uno spostamento orizzontale uniforme.
+  const l = g.ink[0] - b.minX / upm, r = g.ink[2] - b.maxX / upm;
+  const dx = (l + r) / 2;
+  if (Math.abs(dx) > MAX_SHIFT) return NO_MATCH;
   const db = Math.max(
-    Math.abs(b.minX / upm - g.ink[0]), Math.abs(b.minY / upm - g.ink[1]),
-    Math.abs(b.maxX / upm - g.ink[2]), Math.abs(b.maxY / upm - g.ink[3]),
+    Math.abs(l - dx), Math.abs(r - dx),
+    Math.abs(b.minY / upm - g.ink[1]), Math.abs(b.maxY / upm - g.ink[3]),
   );
-  if (db > 0.012) return Infinity;
+  if (db > 0.012) return NO_MATCH;
   // stesso disegno ⇒ stessa area d'inchiostro (un peso diverso ne cambia l'area anche a parità di larghezza)
   let da = 0;
   if (g.area !== undefined) {
     const a = glyphArea(lf, glyph);
     if (a > 0 && g.area > 0) {
       da = Math.abs(a - g.area) / a;
-      if (da > 0.03) return Infinity;
+      if (da > 0.03) return NO_MATCH;
     }
   }
-  return dw * 4 + db + da;
+  return { score: dw * 4 + db + da + Math.abs(dx) * 0.1, dx };
 }
 
 /** Glifi candidati di un font per un carattere: forma base, maiuscolo/minuscolo e varianti OpenType */
@@ -394,7 +412,7 @@ class Matcher {
     if (FORCE.on) { // solo per i test: abbina per carattere ignorando le metriche
       const lf = this.fonts[0];
       const gl = lf.font.glyphForCodePoint((g.uni.replace(/[\u2028\u2029]/g, '') || ' ').codePointAt(0)!);
-      return gl && gl.id ? [{ lf, gid: gl.id, score: 0 }] : [];
+      return gl && gl.id ? [{ lf, gid: gl.id, score: 0, dx: 0 }] : [];
     }
     const r: Match[] = [];
     for (const lf of this.fonts) {
@@ -402,7 +420,7 @@ class Matcher {
       for (const withFeatures of [false, true]) {
         for (const gl of this.cands(lf, g.uni, withFeatures)) {
           const sc = scoreGlyph(g, lf, gl);
-          if (sc < (best?.score ?? Infinity)) best = { lf, gid: gl.id, score: sc };
+          if (sc.score < (best?.score ?? Infinity)) best = { lf, gid: gl.id, score: sc.score, dx: sc.dx };
         }
         if (best) break;
       }
@@ -410,6 +428,103 @@ class Matcher {
     }
     return r.sort((a, b) => a.score - b.score);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Pesi intermedi dei font variable
+// ---------------------------------------------------------------------------
+/**
+ * In Figma un font variable può essere usato con un valore qualsiasi degli assi (es. peso 450),
+ * non solo con le istanze con nome del file (Regular 400, Medium 500…). Quei glifi non trovano
+ * corrispondenza: se ne ricava il peso dalla larghezza (che cresce con il peso), si crea
+ * l'istanza e la si tiene solo se ritrova davvero i glifi (larghezza e ingombro).
+ */
+function deriveInstances(doc: PDFDocument, fonts: LoadedFont[]): LoadedFont[] {
+  const groups = new Map<any, LoadedFont[]>();
+  for (const lf of fonts) if (lf.vf?.base.variationAxes?.wght) groups.set(lf.vf.base, [...(groups.get(lf.vf.base) ?? []), lf]);
+  if (!groups.size) return [];
+
+  // glifi del livello invisibile di Figma che nessun font caricato ritrova
+  const matcher = new Matcher(fonts);
+  const unmatched = new Map<string, T3Glyph>();
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFDict) || obj.get(N('Subtype')) !== N('Type3')) continue;
+    const t3 = analyzeType3(doc, obj);
+    for (const g of t3?.glyphs.values() ?? []) {
+      if (!g.ink || !g.uni.trim()) continue;
+      const k = `${g.uni}|${g.w.toFixed(4)}`;
+      if (!unmatched.has(k) && !matcher.matches(g).length) unmatched.set(k, g);
+    }
+  }
+  if (!unmatched.size) return [];
+  const glyphs = [...unmatched.values()].slice(0, 400);
+
+  const out: LoadedFont[] = [];
+  for (const [base, insts] of groups) {
+    const wAxis = base.variationAxes.wght;
+    const upm = base.unitsPerEm;
+    // combinazioni degli altri assi (es. corsivo) presenti fra le istanze con nome
+    const combos = new Map<string, { coords: Record<string, number>; ref: LoadedFont }>();
+    for (const lf of insts) {
+      const { wght, ...rest } = lf.vf!.coords;
+      const k = JSON.stringify(rest);
+      if (!combos.has(k)) combos.set(k, { coords: rest, ref: lf });
+    }
+    for (const { coords, ref } of combos.values()) {
+      const cache = new Map<number, any>();
+      const at = (w: number) => {
+        const r = Math.round(w);
+        let f = cache.get(r);
+        if (!f) { f = base.getVariation({ ...coords, wght: r }); cache.set(r, f); }
+        return f;
+      };
+      const adv = (w: number, gid: number) => at(w).getGlyph(gid).advanceWidth / upm;
+      const estimates: number[] = [];
+      for (const g of glyphs) {
+        for (const gl of glyphCandidates(ref, g.uni, false)) {
+          let lo = wAxis.min, hi = wAxis.max;
+          const dLo = adv(lo, gl.id) - g.w, dHi = adv(hi, gl.id) - g.w;
+          if (dLo * dHi > 0 || Math.abs(dHi - dLo) < 1e-4) continue; // larghezza fuori dall'intervallo dei pesi
+          const up = dHi > dLo;
+          for (let i = 0; i < 12 && hi - lo > 0.5; i++) {
+            const mid = (lo + hi) / 2;
+            if ((adv(mid, gl.id) - g.w > 0) === up) hi = mid; else lo = mid;
+          }
+          estimates.push(Math.round((lo + hi) / 2));
+          break;
+        }
+      }
+      // pesi stimati più spesso (raggruppati entro ±4), dal più frequente
+      estimates.sort((a, b) => a - b);
+      const clusters: number[][] = [];
+      for (const e of estimates) {
+        const last = clusters[clusters.length - 1];
+        if (last && e - last[last.length - 1] <= 4) last.push(e); else clusters.push([e]);
+      }
+      clusters.sort((a, b) => b.length - a.length);
+      const named = insts.map((lf) => lf.vf!.coords.wght);
+      for (const c of clusters.slice(0, 6)) {
+        if (c.length < 2) break;
+        const w = c[Math.floor(c.length / 2)];
+        if (named.some((n) => Math.abs(n - w) < 2) || out.some((o) => o.vf!.base === base && o.vf!.coords.wght === w && JSON.stringify({ ...o.vf!.coords, wght: 0 }) === JSON.stringify({ ...coords, wght: 0 }))) continue;
+        const italic = Object.entries(coords).some(([k, v]) => (k === 'ital' || k === 'slnt') && v !== 0);
+        // la stima viene dalle larghezze arrotondate di Figma: si provano i pesi vicini
+        // e si tiene quello che ritrova più glifi con lo scarto minore
+        let best: { lf: LoadedFont; hits: number; score: number } | null = null;
+        for (let d = -6; d <= 6; d++) {
+          const ww = w + d;
+          if (ww < wAxis.min || ww > wAxis.max) continue;
+          const lf = makeInstance(base, ref.vf!.family, ref.vf!.psFamily, `${ww}${italic ? ' Italic' : ''}`, { ...coords, wght: ww });
+          const m = new Matcher([lf]);
+          let hits = 0, score = 0;
+          for (const g of glyphs) { const r = m.matches(g)[0]; if (r) { hits++; score += r.score; } }
+          if (!best || hits > best.hits || (hits === best.hits && score < best.score)) best = { lf, hits, score };
+        }
+        if (best && best.hits >= 2 && !out.some((o) => o.key === best!.lf.key)) out.push(best.lf);
+      }
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -882,7 +997,7 @@ class Rewriter {
         }
       }
       if (measured) g.cands = this.matcher.matches({ ...g.g, ink: measured, area });
-      if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, measured, blocks: blocks.size, subs: g.subs.length, m: g.cands.map((x) => x.lf.key) }));
+      if (FORCE.dump && (!measured || !g.cands.length || FORCE.all) && FORCE.dump-- > 0) console.log('GLYPH', JSON.stringify({ uni: g.g.uni, w: g.g.w, measured, blocks: blocks.size, subs: g.subs.length, m: g.cands.map((x) => x.lf.key) }));
       if (measured && g.cands.length) g.block = [...blocks][0];
       else { for (const s of g.subs) s.owner = null; g.subs = []; }
     }
@@ -1001,14 +1116,16 @@ class Rewriter {
     for (const seg of segs) {
       const op = seg[0].op;
       const { res, ef } = fontFor(seg[0].match!.lf);
-      const tmRel = mul(mul([1, 0, 0, 1, seg[0].acc, 0], op.tm0), mul(op.ctm, inv));
+      // posizione reale: origine nel livello invisibile + spostamento misurato del disegno di Figma
+      const pos = (g: GlyphInst) => g.acc + g.match!.dx * op.tfs * op.th;
+      const tmRel = mul(mul([1, 0, 0, 1, pos(seg[0]), 0], op.tm0), mul(op.ctm, inv));
       const parts: string[] = [];
       for (let k = 0; k < seg.length; k++) {
         const g = seg[k];
         const id = ef.use(g.match!.gid, g.g.uni);
         parts.push(`<${id.toString(16).padStart(4, '0')}>`);
         if (k + 1 < seg.length) {
-          const desired = seg[k + 1].acc - g.acc;
+          const desired = pos(seg[k + 1]) - pos(g);
           const def = (ef.width(id) / 1000) * op.tfs * op.th;
           const n = ((def - desired) * 1000) / (op.tfs * op.th);
           if (Math.abs(n) > 1e-4) parts.push(fmtNum(n));
@@ -1027,6 +1144,7 @@ export async function embedRealFonts(doc: PDFDocument, fonts: LoadedFont[], onPr
   const report: FontReport = { replaced: 0, kept: 0, used: new Map() };
   if (!fonts.length) return report;
   const ctx = doc.context;
+  fonts = [...fonts, ...deriveInstances(doc, fonts)];
   const matcher = new Matcher(fonts);
   const t3Cache = new Map<string, T3Font | null>();
   const embedded = new Map<LoadedFont, EmbeddedFont>();

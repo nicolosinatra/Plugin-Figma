@@ -1,0 +1,18 @@
+{
+  "name": "export-to-presentation",
+  "version": "1.0.0",
+  "description": "Esporta slide e frame di Figma in PowerPoint/Keynote (.pptx) con testo e forme modificabili",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc",
+    "test": "node --experimental-strip-types test/make-sample.ts"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.143.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "private": "true",
+  "type": "module"
+}

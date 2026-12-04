@@ -1,0 +1,12 @@
+{
+  "name": "Export to Presentation",
+  "id": "export-to-presentation",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["slides", "figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"]
+  }
+}

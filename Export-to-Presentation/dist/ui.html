@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<style>
+  /* Palette e tipografia di nsinatra.com (css/style.css) */
+  :root {
+    --bg: #fafafa;          /* --color-background */
+    --fg: #5B382F;          /* --color-txt */
+    --fg2: #735248;         /* secondario pieno: 6.6:1 su --bg */
+    --line: #5B382F;        /* filetti 1px */
+    --soft: rgba(91, 56, 47, .18);
+    --accent: #88C7FF;      /* --color-accent */
+    --ink: #88C7FF;         /* checkbox (segno scuro automatico) */
+    --edge: #26150B;        /* bordo di slider e maniglia */
+    --track: #26150B;       /* traccia vuota dello slider */
+    --focus: #26150B;       /* l'azzurro su fondo chiaro è solo 1.7:1 */
+    --btn: #5B382F;         /* pulsanti e opzioni attive: marrone */
+    --btn-hover: #26150B;
+    --btn-fg: #fafafa;      /* 9.8:1 su --btn */
+    --cta: #88C7FF;         /* Esporta PDF e slider: azzurro */
+    --cta-hover: #6ab4f5;
+    --cta-off: #dceeff;
+    --cta-fg: #26150B;      /* 9.8:1 su --cta */
+    --ok: #26150B;
+    --danger: #c2410c;
+    color-scheme: light;
+  }
+  /* Tema scuro di Figma: fondo scuro, testo e filetti chiari, pulsanti bianchi */
+  html.figma-dark {
+    --bg: #26150B;
+    --fg: #fafafa;
+    --fg2: #ededed;
+    --line: #fafafa;
+    --soft: rgba(250, 250, 250, .18);
+    --focus: #88C7FF;
+    --btn: #fafafa;
+    --btn-hover: #d9d3d1;
+    --btn-fg: #26150B;
+    --track: #fafafa;
+    --ok: #88C7FF;
+    --danger: #ff9b7a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 500 13px/1.3 'Neue Regrade', Arial, sans-serif;
+    color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased;
+  }
+  ::selection { background: var(--accent); color: #26150B; }
+  main { padding: 14px 14px 96px; }
+  b { font-weight: 600; }
+  i { font-style: italic; }
+  /* Come .new-section del sito: filetto sopra, maiuscolo */
+  h2 {
+    font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .02em;
+    margin: 22px 0 8px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--fg);
+  }
+  .row { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  .row > label:first-child { min-width: 92px; color: var(--fg2); }
+  select, input[type=number], input[type=text] {
+    font: inherit; color: var(--fg); background: transparent;
+    border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+    padding: 4px 0; min-width: 0; outline: none;
+  }
+  select {
+    flex: 1; appearance: none; cursor: pointer; padding-right: 16px;
+    text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+    background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 5px center / 5px 5px no-repeat,
+                linear-gradient(-45deg, transparent 50%, currentColor 50%) right 0 center / 5px 5px no-repeat;
+  }
+  select option { color: #26150B; background: #fafafa; }
+  select:focus, input[type=number]:focus, input[type=text]:focus { border-bottom-color: var(--focus); box-shadow: 0 1px 0 var(--focus); }
+  input[type=number] { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=text] { flex: 1; }
+  input::placeholder { color: var(--fg2); }
+  input[type=range] { flex: 1; appearance: none; height: 14px; margin: 0; background: transparent; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 6px; border: 1px solid var(--edge); border-radius: 3px;
+    background: linear-gradient(to right, var(--cta) var(--p, 50%), var(--track) var(--p, 50%));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+    background: var(--cta); border: 1px solid var(--edge);
+  }
+  input[type=checkbox] { accent-color: var(--ink); width: 16px; height: 16px; flex: none; }
+  .seg { display: flex; border: 1px solid var(--line); flex: 1; }
+  .seg label { flex: 1; text-align: center; padding: 5px 4px; cursor: pointer; transition: background .2s ease, color .2s ease; }
+  .seg label + label { border-left: 1px solid var(--line); }
+  .seg label:hover { background: var(--soft); }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--btn); color: var(--btn-fg); font-weight: 600; }
+  .box { padding: 0; }
+  .hint { color: var(--fg2); font-size: 12px; line-height: 1.3; margin: 4px 0 0; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; cursor: pointer; }
+  .check input { margin: 0; }
+  .row.wide { gap: 16px; }
+  .row.wide > select { flex: 1; }
+  .row.end > select { flex: 0 0 232px; margin-left: auto; }
+  .unit { display: inline-flex; align-items: center; gap: 8px; }
+  .hidden { display: none !important; }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px 12px; background: var(--bg);
+    border-top: 1px solid var(--line);
+  }
+  .actions { display: flex; gap: 8px; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 0; padding: 9px 12px; cursor: pointer;
+    border: 1px solid var(--btn); background: var(--btn); color: var(--btn-fg);
+    transition: background .2s ease, border-color .2s ease;
+  }
+  button:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+  button:disabled, button:disabled:hover { cursor: default; opacity: .6; background: var(--btn); border-color: var(--btn); }
+  button.primary { flex: 1; text-transform: uppercase; letter-spacing: .02em; background: var(--cta); border-color: var(--cta); color: var(--cta-fg); }
+  button.primary:hover { background: var(--cta-hover); border-color: var(--cta-hover); }
+  button.primary:disabled, button.primary:disabled:hover { opacity: 1; background: var(--cta-off); border-color: var(--cta-off); }
+  progress { width: 100%; height: 3px; margin-bottom: 8px; appearance: none; border: 0; background: var(--soft); display: block; }
+  progress::-webkit-progress-bar { background: var(--soft); }
+  progress::-webkit-progress-value { background: var(--focus); }
+  #status { color: var(--fg2); margin-bottom: 8px; min-height: 15px; }
+  #status.err { color: var(--danger); }
+  #summary { font-variant-numeric: tabular-nums; }
+  #fontList { list-style: none; margin: 8px 0; padding: 0; border-top: 1px solid var(--soft); }
+  #fontList:empty { display: none; }
+  #fontList li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--soft); }
+  #fontList .st { width: 14px; text-align: center; font-weight: 700; }
+  #fontList .ok { color: var(--ok); }
+  #fontList .miss { color: var(--fg2); }
+  #fontList .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fontList .meta { color: var(--fg2); font-size: 11px; }
+  #fontList .fam { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  #fontList .fam .name { flex: none; }
+  #fontList input[type=text] { flex: 0 0 120px; font-size: 12px; padding: 2px 0; }
+  #fontList li.mapped .name { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--fg2); }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <label for="preset">Predefinito</label>
+    <select id="preset">
+      <option value="smallest">Dimensione file minima</option>
+      <option value="screen">Qualità schermo</option>
+      <option value="high">Alta qualità</option>
+      <option value="max">Qualità massima</option>
+      <option value="custom">Personalizzato</option>
+    </select>
+  </div>
+
+  <h2>Generale</h2>
+  <div class="row">
+    <label id="itemsLabel">Slide</label>
+    <div class="seg">
+      <label><input type="radio" name="range" value="all" />Tutte</label>
+      <label><input type="radio" name="range" value="selection" />Selezione</label>
+      <label><input type="radio" name="range" value="custom" />Intervallo</label>
+    </div>
+  </div>
+  <div class="row" id="customRow"><label></label><input type="text" id="customRange" placeholder="es. 1-4, 7, 10-" /></div>
+  <label class="check"><input type="checkbox" id="includeSkipped" /><span>Includi le slide saltate, nascoste nella presentazione</span></label>
+  <p class="hint" id="slideCount"></p>
+
+  <div class="row">
+    <label for="slideWidthPt">Formato</label>
+    <select id="slideWidthPt">
+      <option value="960">Widescreen 13,33 × 7,5 in (PowerPoint, Keynote)</option>
+      <option value="720">10 × 5,63 in</option>
+      <option value="0">Come Figma (1 px = 1 pt)</option>
+    </select>
+  </div>
+  <p class="hint" id="sizeHint"></p>
+
+  <div class="row">
+    <label>Contenuto</label>
+    <div class="seg">
+      <label><input type="radio" name="mode" value="editable" />Modificabile</label>
+      <label><input type="radio" name="mode" value="hybrid" />Ibrido</label>
+      <label><input type="radio" name="mode" value="image" />Immagine</label>
+    </div>
+  </div>
+  <p class="hint" id="modeHint"></p>
+
+  <label class="check" id="transitionsRow"><input type="checkbox" id="transitions" /><span>Converti le transizioni (Smart Animate diventa Morph)</span></label>
+
+  <div id="textSection">
+    <h2>Testo e font</h2>
+    <label class="check"><input type="checkbox" id="weightsAsFamily" /><span>Pesi intermedi con il loro nome (es. <i>Helvetica Neue Medium</i>) invece di Normale/Grassetto — solo per font statici installati, non per i font variable</span></label>
+    <label class="check"><input type="checkbox" id="widenText" /><span>Allarga di poco le caselle di testo, perché le righe non vadano a capo in modo diverso da Figma</span></label>
+    <ul id="fontList"></ul>
+    <p class="hint">PowerPoint e Keynote usano i font installati sul computer di chi apre il file: se mancano li sostituiscono. Scrivi accanto a una famiglia il font da usare al suo posto (es. <i>Arial</i>).</p>
+  </div>
+
+  <h2>Compressione immagini</h2>
+  <div class="box">
+    <div id="vectorOpts">
+      <div class="row wide">
+        <select id="downsample">
+          <option value="none">Nessun sottocampionamento</option>
+          <option value="bicubic">Sottocampionamento bicubico a</option>
+          <option value="average">Sottocampionamento medio a</option>
+        </select>
+        <span class="unit"><input type="number" id="targetPpi" min="36" max="2400" step="1" /> ppi</span>
+      </div>
+      <div class="row wide" id="thresholdRow">
+        <span style="color:var(--fg2)">per immagini superiori a</span>
+        <span class="unit"><input type="number" id="thresholdPpi" min="36" max="4800" step="1" /> ppi</span>
+      </div>
+    </div>
+    <div class="row wide end">
+      <label for="rasterPpi" id="rasterLabel">Elementi rasterizzati</label>
+      <span class="unit" style="margin-left:auto"><input type="number" id="rasterPpi" min="36" max="600" step="1" /> ppi</span>
+    </div>
+    <div class="row wide end">
+      <label for="compression">Compressione</label>
+      <select id="compression">
+        <option value="auto">Automatica (JPEG, PNG se trasparente)</option>
+        <option value="png">PNG (senza perdita)</option>
+        <option value="none">Nessuna ricompressione</option>
+      </select>
+    </div>
+    <div id="qualityBlock">
+      <div class="row wide end">
+        <label for="qualityPreset">Qualità immagine</label>
+        <select id="qualityPreset">
+          <option value="0.25">Minima</option>
+          <option value="0.45">Bassa</option>
+          <option value="0.6">Media</option>
+          <option value="0.8">Alta</option>
+          <option value="0.92">Massima</option>
+        </select>
+      </div>
+      <div class="row"><label></label><input type="range" id="quality" min="0.1" max="1" step="0.01" /><span id="qualityVal" style="width:30px;text-align:right"></span></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <progress id="progress" value="0" max="1" class="hidden"></progress>
+  <div id="status"></div>
+  <div class="actions">
+    <button id="cancel">Chiudi</button>
+    <button id="export" class="primary">Esporta PPTX</button>
+  </div>
+</footer>
+<script>"use strict";(()=>{var z={mode:"editable",range:"all",customRange:"",includeSkipped:!0,slideWidthPt:960,transitions:!0,weightsAsFamily:!1,widenText:!0,fontMap:{},downsample:"bicubic",targetPpi:150,thresholdPpi:225,compression:"auto",quality:.8,rasterPpi:150};var C='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"',w=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+`,y="http://schemas.openxmlformats.org/officeDocument/2006/relationships";var E=n=>n.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g,"").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/g,"$1").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"),b=Math.round,S=(n,e,t)=>Math.max(e,Math.min(t,n)),M=n=>b(n*1e5),ce=[[/hairline|thin/,100],[/extra ?light|ultra ?light/,200],[/light/,300],[/semi ?bold|demi ?bold/,600],[/extra ?bold|ultra ?bold/,800],[/black|heavy/,900],[/medium/,500],[/bold/,700]];function G(n,e,t){let r=t.fontMap[n]?.trim(),s=r||n,a=/italic|oblique/i.test(e),o=e.replace(/italic|oblique/gi,"").replace(/\s+/g," ").trim(),i=o.toLowerCase();if(!i||/^(regular|normal|book|roman|plain)$/.test(i))return{face:s,b:!1,i:a};if(i==="bold")return{face:s,b:!0,i:a};if(t.weightsAsFamily&&!r)return{face:`${s} ${o}`,b:!1,i:a};let l=ce.find(([m])=>m.test(i))?.[1]??400;return{face:s,b:l>=600,i:a}}var N=class{constructor(e,t,r){this.id=1;this.rels=[{id:"rId1",type:`${y}/slideLayout`,target:"../slideLayouts/slideLayout1.xml"}];this.X=e=>b((this.ir.ox+e*this.ir.scale)*12700);this.Y=e=>b((this.ir.oy+e*this.ir.scale)*12700);this.L=e=>b(e*this.ir.scale*12700);this.ir=e,this.media=t,this.o=r}rel(e,t,r=!1){let s=this.rels.find(o=>o.type===e&&o.target===t);if(s)return s.id;let a="rId"+(this.rels.length+1);return this.rels.push({id:a,type:e,target:t,external:r}),a}mediaRel(e){let t=this.media.get(e);return t?this.rel(`${y}/image`,"../media/"+t.name):null}nv(e){return`<p:cNvPr id="${++this.id}" name="${E(e||"Livello")}"/>`}xfrm(e,t="a:xfrm"){let r=(e.rot?` rot="${b(e.rot*6e4)%216e5}"`:"")+(e.flipH?' flipH="1"':"");return`<${t}${r}><a:off x="${this.X(e.x)}" y="${this.Y(e.y)}"/><a:ext cx="${Math.max(0,this.L(e.w))}" cy="${Math.max(0,this.L(e.h))}"/></${t}>`}box(e){let t=e.rot*Math.PI/180,r=Math.abs(e.w*Math.cos(t))+Math.abs(e.h*Math.sin(t)),s=Math.abs(e.w*Math.sin(t))+Math.abs(e.h*Math.cos(t)),a=e.x+e.w/2,o=e.y+e.h/2;return{x0:this.X(a-r/2),y0:this.Y(o-s/2),x1:this.X(a+r/2),y1:this.Y(o+s/2)}}clr(e,t){return t<.999?`<a:srgbClr val="${e}"><a:alpha val="${M(S(t,0,1))}"/></a:srgbClr>`:`<a:srgbClr val="${e}"/>`}fill(e){if(!e)return"<a:noFill/>";if(e.type==="solid")return`<a:solidFill>${this.clr(e.color,e.alpha)}</a:solidFill>`;if(e.type==="grad"){let s=(e.stops.length>1?e.stops:[e.stops[0],{...e.stops[0],pos:1}]).map(o=>`<a:gs pos="${M(S(o.pos,0,1))}">${this.clr(o.color,o.alpha)}</a:gs>`).join(""),a=e.kind==="linear"?`<a:lin ang="${b(e.angle*6e4)%216e5}" scaled="0"/>`:`<a:path path="${e.kind}"><a:fillToRect l="${M(e.cx)}" t="${M(e.cy)}" r="${M(1-e.cx)}" b="${M(1-e.cy)}"/></a:path>`;return`<a:gradFill rotWithShape="1"><a:gsLst>${s}</a:gsLst>${a}</a:gradFill>`}let t=this.mediaRel(e.ref);return t?`<a:blipFill rotWithShape="1">${this.blip(t,e.alpha,e.crop,e.fit)}</a:blipFill>`:"<a:noFill/>"}inset(e,t){if(!t)return`<${e}/>`;let r=["l","t","r","b"].filter(s=>Math.abs(t[s])>1e-5).map(s=>` ${s}="${M(t[s])}"`).join("");return`<${e}${r}/>`}blip(e,t,r,s){let a=t<.999?`<a:alphaModFix amt="${M(S(t,0,1))}"/>`:"";return`<a:blip r:embed="${e}">${a}</a:blip>${r?this.inset("a:srcRect",r):""}<a:stretch>${this.inset("a:fillRect",s)}</a:stretch>`}line(e,t=!0){if(!e)return t?"<a:ln><a:noFill/></a:ln>":"";let r=S(this.L(e.width),0,20116800),s="";if(e.dash?.length&&e.width>0){let l=e.dash.length%2?[...e.dash,...e.dash]:e.dash,m=[];for(let p=0;p<l.length;p+=2)m.push(`<a:ds d="${Math.max(1,M(l[p]/e.width))}" sp="${Math.max(1,M(l[p+1]/e.width))}"/>`);s=`<a:custDash>${m.join("")}</a:custDash>`}let a=e.join==="round"?"<a:round/>":e.join==="bevel"?"<a:bevel/>":'<a:miter lim="800000"/>',o=e.fill.type==="image"?"<a:noFill/>":this.fill(e.fill),i=(e.head?`<a:headEnd type="${e.head}"/>`:"")+(e.tail?`<a:tailEnd type="${e.tail}"/>`:"");return`<a:ln w="${r}" cap="${e.cap}">${o}${s}${a}${i}</a:ln>`}effects(e){if(!e?.length)return"";let t=a=>{let o=this.L(Math.hypot(a.dx,a.dy)),i=b((Math.atan2(a.dy,a.dx)*180/Math.PI+360)*6e4)%216e5,l=`blurRad="${Math.max(0,this.L(a.blur))}" dist="${o}" dir="${i}"`;return a.inner?`<a:innerShdw ${l}>${this.clr(a.color,a.alpha)}</a:innerShdw>`:`<a:outerShdw ${l} algn="ctr" rotWithShape="0">${this.clr(a.color,a.alpha)}</a:outerShdw>`},r=e.filter(a=>a.inner).slice(0,1),s=e.filter(a=>!a.inner).slice(0,1);return`<a:effectLst>${r.map(t).join("")}${s.map(t).join("")}</a:effectLst>`}geom(e,t){if(!e||e.kind==="rect")return'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';if(e.kind==="ellipse")return'<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>';if(e.kind==="roundRect")return`<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${S(b(e.r/Math.max(Math.min(t.w,t.h),1e-6)*1e5),0,5e4)}"/></a:avLst></a:prstGeom>`;let r=Math.max(1,this.L(t.w)),s=Math.max(1,this.L(t.h)),a=(i,l)=>`<a:pt x="${this.L(i)}" y="${this.L(l)}"/>`;return`<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${e.paths.map(i=>{let l="";for(let m of i.cmds){let p=m.slice(1);m[0]==="M"?l+=`<a:moveTo>${a(p[0],p[1])}</a:moveTo>`:m[0]==="L"?l+=`<a:lnTo>${a(p[0],p[1])}</a:lnTo>`:m[0]==="C"?l+=`<a:cubicBezTo>${a(p[0],p[1])}${a(p[2],p[3])}${a(p[4],p[5])}</a:cubicBezTo>`:m[0]==="Q"?l+=`<a:quadBezTo>${a(p[0],p[1])}${a(p[2],p[3])}</a:quadBezTo>`:m[0]==="Z"&&(l+="<a:close/>")}return`<a:path w="${r}" h="${s}"${i.fill?"":' fill="none"'}${i.stroke?"":' stroke="0"'}>${l}</a:path>`}).join("")}</a:pathLst></a:custGeom>`}rPr(e,t="a:rPr"){let r=G(e.family,e.style,this.o.settings),a=` sz="${S(b(e.size*this.ir.scale*100),100,4e5)}" b="${r.b?1:0}" i="${r.i?1:0}"`;e.u&&(a+=' u="sng"'),e.strike&&(a+=' strike="sngStrike"'),e.cap!=="none"&&(a+=` cap="${e.cap}"`),Math.abs(e.spc)>.001&&(a+=` spc="${S(b(e.spc*this.ir.scale*100),-4e5,4e5)}"`),a+=' dirty="0"';let o=e.line?this.line(e.line,!1):"",i=e.fill&&e.fill.type!=="image"?this.fill(e.fill):"",l=E(r.face),m=e.link?`<a:hlinkClick r:id="${this.rel(`${y}/hyperlink`,e.link,!0)}"/>`:"";return`<${t}${a}>${o}${i}<a:latin typeface="${l}"/><a:ea typeface="${l}"/><a:cs typeface="${l}"/>${m}</${t}>`}paras(e){return e.map(t=>{let r=t.align!=="l"?` algn="${t.align}"`:"";t.marL&&(r+=` marL="${S(this.L(t.marL),0,51206400)}"`),t.indent&&(r+=` indent="${S(this.L(t.indent),-51206400,51206400)}"`),t.lvl&&(r+=` lvl="${t.lvl}"`);let s=i=>`<a:spcPts val="${S(b(i*this.ir.scale*100),0,158400)}"/>`,a="";t.lnPx>0&&(a+=`<a:lnSpc>${s(t.lnPx)}</a:lnSpc>`),t.before>0&&(a+=`<a:spcBef>${s(t.before)}</a:spcBef>`),t.after>0&&(a+=`<a:spcAft>${s(t.after)}</a:spcAft>`),a+=t.list==="bullet"?'<a:buFont typeface="Arial"/><a:buChar char="\u2022"/>':t.list==="number"?'<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>':"<a:buNone/>";let o=t.runs.map(i=>i.br?`<a:br>${this.rPr(i)}</a:br>`:`<a:r>${this.rPr(i)}<a:t>${E(i.text)}</a:t></a:r>`).join("");return`<a:p><a:pPr${r}>${a}</a:pPr>${o}${this.rPr(t.end,"a:endParaRPr")}</a:p>`}).join("")}el(e){if(e.t==="grp"){let r=e.children.map(l=>this.el(l)).filter(l=>!!l);if(!r.length)return null;if(r.length===1)return r[0];let s=r.reduce((l,m)=>({x0:Math.min(l.x0,m.box.x0),y0:Math.min(l.y0,m.box.y0),x1:Math.max(l.x1,m.box.x1),y1:Math.max(l.y1,m.box.y1)}),r[0].box),a=`<a:off x="${s.x0}" y="${s.y0}"/><a:ext cx="${s.x1-s.x0}" cy="${s.y1-s.y0}"/>`,o=`<a:chOff x="${s.x0}" y="${s.y0}"/><a:chExt cx="${s.x1-s.x0}" cy="${s.y1-s.y0}"/>`;return{xml:`<p:grpSp><p:nvGrpSpPr>${this.nv(e.name)}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>${a}${o}</a:xfrm></p:grpSpPr>${r.map(l=>l.xml).join("")}</p:grpSp>`,box:s}}let t=this.box(e.xf);if(e.t==="sp")return{xml:`<p:sp><p:nvSpPr>${this.nv(e.name)}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${this.xfrm(e.xf)}${this.geom(e.geom,e.xf)}${this.fill(e.fill)}${this.line(e.line)}${this.effects(e.shadows)}</p:spPr></p:sp>`,box:t};if(e.t==="txt"){let r=`<a:bodyPr wrap="${e.wrap?"square":"none"}" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="${e.anchor}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${this.paras(e.paras)}`;return{xml:`<p:sp><p:nvSpPr>${this.nv(e.name)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${this.xfrm(e.xf)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>${this.effects(e.shadows)}</p:spPr><p:txBody>${r}</p:txBody></p:sp>`,box:t}}if(e.t==="pic"){let r=this.mediaRel(e.ref);return r?{xml:`<p:pic><p:nvPicPr>${this.nv(e.name)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>${this.blip(r,e.alpha,e.crop,e.fit)}</p:blipFill><p:spPr>${this.xfrm(e.xf)}${this.geom(e.geom,e.xf)}${this.line(e.line,!1)}${this.effects(e.shadows)}</p:spPr></p:pic>`,box:t}:null}return e.t==="tbl"?{xml:this.table(e),box:t}:null}table(e){let t=i=>e.border?`<a:${i} w="${Math.max(1,this.L(e.border.width))}" cap="flat" cmpd="sng" algn="ctr">${this.fill(e.border.fill)}<a:prstDash val="solid"/></a:${i}>`:`<a:${i}><a:noFill/></a:${i}>`,r=i=>{let l=i.paras.length?this.paras(i.paras):'<a:p><a:endParaRPr dirty="0"/></a:p>',m=`marL="${this.L(12)}" marR="${this.L(12)}" marT="${this.L(8)}" marB="${this.L(8)}" anchor="${i.anchor}"`;return`<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${l}</a:txBody><a:tcPr ${m}>${t("lnL")}${t("lnR")}${t("lnT")}${t("lnB")}${this.fill(i.fill)}</a:tcPr></a:tc>`},s=e.cols.map(i=>`<a:gridCol w="${Math.max(1,this.L(i))}"/>`).join(""),a=e.rows.map((i,l)=>`<a:tr h="${Math.max(1,this.L(i))}">${e.cells[l].map(r).join("")}</a:tr>`).join(""),o={...e.xf,rot:0,flipH:!1};return`<p:graphicFrame><p:nvGraphicFramePr>${this.nv(e.name)}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>${this.xfrm(o,"p:xfrm")}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>${s}</a:tblGrid>${a}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`}transition(e){if(!e)return"";let t=e.advAfter!==void 0?` advTm="${b(e.advAfter*1e3)}"`:"",r=e.dur<.5?"fast":e.dur<1?"med":"slow",s=b(e.dur*1e3);if(e.dur<=0)return`<p:transition${t}/>`;let a=e.kind==="fade"||e.kind==="morph"?"<p:fade/>":`<p:${e.kind} dir="${e.dir??"l"}"/>`,o='xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"',i='xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';return e.kind==="morph"?`<mc:AlternateContent ${i}><mc:Choice xmlns:p159="http://schemas.microsoft.com/office/powerpoint/2015/09/main" ${o} Requires="p159"><p:transition spd="slow" p14:dur="${s}"${t}><p159:morph option="byObject"/></p:transition></mc:Choice><mc:Fallback><p:transition spd="${r}"${t}><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>`:`<mc:AlternateContent ${i}><mc:Choice ${o} Requires="p14"><p:transition spd="${r}" p14:dur="${s}"${t}>${a}</p:transition></mc:Choice><mc:Fallback><p:transition spd="${r}"${t}>${a}</p:transition></mc:Fallback></mc:AlternateContent>`}write(){let e=this.ir,t=e.bg?`<p:bg><p:bgPr>${this.fill(e.bg)}<a:effectLst/></p:bgPr></p:bg>`:"",s=`<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${e.els.map(a=>this.el(a)?.xml??"").join("")}</p:spTree>`;return`${w}<p:sld ${C}${e.hidden?' show="0"':""}><p:cSld name="${E(e.name)}">${t}${s}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${this.transition(e.transition)}</p:sld>`}relsXml(){return I(this.rels)}};function I(n){let e=n.map(t=>`<Relationship Id="${t.id}" Type="${t.type}" Target="${E(t.target)}"${t.external?' TargetMode="External"':""}/>`).join("");return`${w}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${e}</Relationships>`}var te='<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree>';function ee(n,e){return e.map((t,r)=>`<a:lvl${r+1}pPr marL="${r*457200}" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="${t}" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="${n}"/><a:ea typeface="${n}"/><a:cs typeface="${n}"/></a:defRPr></a:lvl${r+1}pPr>`).join("")}function me(){let n=ee("+mn-lt",[1800,1800,1800,1800,1800,1800,1800,1800,1800]);return`${w}<p:sldMaster ${C}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${te}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle>${ee("+mj-lt",[4400])}</p:titleStyle><p:bodyStyle>${n}</p:bodyStyle><p:otherStyle>${n}</p:otherStyle></p:txStyles></p:sldMaster>`}var de=()=>`${w}<p:sldLayout ${C} type="blank" preserve="1"><p:cSld name="Vuota">${te}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;function ue(n){let e=E(n),t=s=>`<a:${s}><a:latin typeface="${e}"/><a:ea typeface=""/><a:cs typeface=""/></a:${s}>`,r=s=>`<a:solidFill><a:schemeClr val="${s}"/></a:solidFill>`;return`${w}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Figma"><a:themeElements><a:clrScheme name="Figma"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1E1E1E"/></a:dk2><a:lt2><a:srgbClr val="F5F5F5"/></a:lt2><a:accent1><a:srgbClr val="0D99FF"/></a:accent1><a:accent2><a:srgbClr val="9747FF"/></a:accent2><a:accent3><a:srgbClr val="14AE5C"/></a:accent3><a:accent4><a:srgbClr val="FFCD29"/></a:accent4><a:accent5><a:srgbClr val="F24822"/></a:accent5><a:accent6><a:srgbClr val="FF24BD"/></a:accent6><a:hlink><a:srgbClr val="0D99FF"/></a:hlink><a:folHlink><a:srgbClr val="9747FF"/></a:folHlink></a:clrScheme><a:fontScheme name="Figma">${t("majorFont")}${t("minorFont")}</a:fontScheme><a:fmtScheme name="Figma"><a:fillStyleLst>${r("phClr")}${r("phClr")}${r("phClr")}</a:fillStyleLst><a:lnStyleLst><a:ln w="6350">${r("phClr")}</a:ln><a:ln w="12700">${r("phClr")}</a:ln><a:ln w="19050">${r("phClr")}</a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>${r("phClr")}${r("phClr")}${r("phClr")}</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`}function he(n,e){let t=new Map,r=s=>{for(let a of s){a.t==="grp"&&r(a.children);let o=a.t==="txt"?a.paras:a.t==="tbl"?a.cells.flat().flatMap(i=>i.paras):[];for(let i of o)for(let l of i.runs){let m=e.settings.fontMap[l.family]?.trim()||l.family;t.set(m,(t.get(m)??0)+l.text.length)}}};for(let s of n)r(s.els);return[...t.entries()].sort((s,a)=>a[1]-s[1])[0]?.[0]??"Arial"}function ne(n,e,t){let r=new TextEncoder,s=[],a=($,x)=>s.push({name:$,bytes:r.encode(x)}),o=new Map,i=[],l=0;for(let[$,x]of e){let L=`image${++l}.${x.ext}`;o.set($,{name:L}),i.push({name:"ppt/media/"+L,bytes:x.bytes})}let m=S(b(t.widthPt*12700),914400,51206400),p=S(b(t.heightPt*12700),914400,51206400),h=n.length,g=['<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>','<Default Extension="xml" ContentType="application/xml"/>','<Default Extension="png" ContentType="image/png"/>','<Default Extension="jpeg" ContentType="image/jpeg"/>','<Default Extension="gif" ContentType="image/gif"/>','<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>','<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>','<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',...n.map(($,x)=>`<Override PartName="/ppt/slides/slide${x+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`),'<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>','<Override PartName="/ppt/presProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presProps+xml"/>','<Override PartName="/ppt/viewProps.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml"/>','<Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>','<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>','<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'];a("[Content_Types].xml",`${w}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${g.join("")}</Types>`),a("_rels/.rels",I([{id:"rId1",type:`${y}/officeDocument`,target:"ppt/presentation.xml"},{id:"rId2",type:"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",target:"docProps/core.xml"},{id:"rId3",type:`${y}/extended-properties`,target:"docProps/app.xml"}]));let d=new Date().toISOString().replace(/\.\d+Z$/,"Z");a("docProps/core.xml",`${w}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${E(t.title)}</dc:title><dc:creator>Figma</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${d}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${d}</dcterms:modified></cp:coreProperties>`),a("docProps/app.xml",`${w}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Export to Presentation</Application><PresentationFormat>Personalizzato</PresentationFormat><Slides>${h}</Slides><HiddenSlides>${n.filter($=>$.hidden).length}</HiddenSlides></Properties>`);let f=n.map(($,x)=>`<p:sldId id="${256+x}" r:id="rId${x+2}"/>`).join("");return a("ppt/presentation.xml",`${w}<p:presentation ${C} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${f}</p:sldIdLst><p:sldSz cx="${m}" cy="${p}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`),a("ppt/_rels/presentation.xml.rels",I([{id:"rId1",type:`${y}/slideMaster`,target:"slideMasters/slideMaster1.xml"},...n.map(($,x)=>({id:`rId${x+2}`,type:`${y}/slide`,target:`slides/slide${x+1}.xml`})),{id:`rId${h+2}`,type:`${y}/presProps`,target:"presProps.xml"},{id:`rId${h+3}`,type:`${y}/viewProps`,target:"viewProps.xml"},{id:`rId${h+4}`,type:`${y}/theme`,target:"theme/theme1.xml"},{id:`rId${h+5}`,type:`${y}/tableStyles`,target:"tableStyles.xml"}])),a("ppt/presProps.xml",`${w}<p:presentationPr ${C}/>`),a("ppt/viewProps.xml",`${w}<p:viewPr ${C}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`),a("ppt/tableStyles.xml",`${w}<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>`),a("ppt/theme/theme1.xml",ue(he(n,t))),a("ppt/slideMasters/slideMaster1.xml",me()),a("ppt/slideMasters/_rels/slideMaster1.xml.rels",I([{id:"rId1",type:`${y}/slideLayout`,target:"../slideLayouts/slideLayout1.xml"},{id:"rId2",type:`${y}/theme`,target:"../theme/theme1.xml"}])),a("ppt/slideLayouts/slideLayout1.xml",de()),a("ppt/slideLayouts/_rels/slideLayout1.xml.rels",I([{id:"rId1",type:`${y}/slideMaster`,target:"../slideMasters/slideMaster1.xml"}])),n.forEach(($,x)=>{let L=new N($,o,t);a(`ppt/slides/slide${x+1}.xml`,L.write()),a(`ppt/slides/_rels/slide${x+1}.xml.rels`,L.relsXml())}),[...s,...i]}var fe=(()=>{let n=new Uint32Array(256);for(let e=0;e<256;e++){let t=e;for(let r=0;r<8;r++)t=t&1?3988292384^t>>>1:t>>>1;n[e]=t>>>0}return n})();function ge(n){let e=4294967295;for(let t=0;t<n.length;t++)e=fe[(e^n[t])&255]^e>>>8;return(e^4294967295)>>>0}async function xe(n){if(typeof CompressionStream>"u")return null;try{let e=new Blob([n]).stream().pipeThrough(new CompressionStream("deflate-raw"));return new Uint8Array(await new Response(e).arrayBuffer())}catch{return null}}async function ae(n){let e=new TextEncoder,t=new Date,r=t.getHours()<<11|t.getMinutes()<<5|t.getSeconds()>>1,s=t.getFullYear()-1980<<9|t.getMonth()+1<<5|t.getDate(),a=[],o=[],i=0;for(let d of n){let f=e.encode(d.name),$=ge(d.bytes),L=!/\.(png|jpe?g|gif)$/i.test(d.name)?await xe(d.bytes):null,K=!!L&&L.length<d.bytes.length,A=K?L:d.bytes,J=K?8:0,B=new Uint8Array(30+f.length),v=new DataView(B.buffer);v.setUint32(0,67324752,!0),v.setUint16(4,20,!0),v.setUint16(6,2048,!0),v.setUint16(8,J,!0),v.setUint16(10,r,!0),v.setUint16(12,s,!0),v.setUint32(14,$,!0),v.setUint32(18,A.length,!0),v.setUint32(22,d.bytes.length,!0),v.setUint16(26,f.length,!0),B.set(f,30);let q=new Uint8Array(46+f.length),P=new DataView(q.buffer);P.setUint32(0,33639248,!0),P.setUint16(4,20,!0),P.setUint16(6,20,!0),P.setUint16(8,2048,!0),P.setUint16(10,J,!0),P.setUint16(12,r,!0),P.setUint16(14,s,!0),P.setUint32(16,$,!0),P.setUint32(20,A.length,!0),P.setUint32(24,d.bytes.length,!0),P.setUint16(28,f.length,!0),P.setUint32(42,i,!0),q.set(f,46),a.push(B,A),o.push(q),i+=B.length+A.length}let l=o.reduce((d,f)=>d+f.length,0),m=new Uint8Array(22),p=new DataView(m.buffer);p.setUint32(0,101010256,!0),p.setUint16(8,n.length,!0),p.setUint16(10,n.length,!0),p.setUint32(12,l,!0),p.setUint32(16,i,!0);let h=new Uint8Array(i+l+22),g=0;for(let d of[...a,...o,m])h.set(d,g),g+=d.length;return h}function X(n,e){let t=document.createElement("canvas");return t.width=n,t.height=e,t}function O(n,e,t){return new Promise((r,s)=>n.toBlob(async a=>{if(!a)return s(new Error("toBlob non riuscito"));r(new Uint8Array(await a.arrayBuffer()))},e,t))}function be(n,e,t,r,s,a){let o=n,i=e,l=t;if(a==="average")for(;i/2>=r&&l/2>=s;){let h=Math.max(1,Math.floor(i/2)),g=Math.max(1,Math.floor(l/2)),d=X(h,g),f=d.getContext("2d");f.imageSmoothingEnabled=!0,f.imageSmoothingQuality="medium",f.drawImage(o,0,0,i,l,0,0,h,g),o=d,i=h,l=g}let m=X(r,s),p=m.getContext("2d");return p.imageSmoothingEnabled=!0,p.imageSmoothingQuality="high",p.drawImage(o,0,0,i,l,0,0,r,s),m}function ye(n){return n[0]===137&&n[1]===80&&n[2]===78&&n[3]===71?"png":n[0]===255&&n[1]===216?"jpeg":n[0]===71&&n[1]===73&&n[2]===70?"gif":null}function $e(n){let e=n.getContext("2d").getImageData(0,0,n.width,n.height).data;for(let t=3;t<e.length;t+=4)if(e[t]<255)return!0;return!1}async function re(n,e,t){let r=ye(n),s=n.length,a=r?{bytes:n,ext:r,downsampled:!1,recompressed:!1,before:s,after:s}:null;if(r==="gif")return a;let o;try{o=await createImageBitmap(new Blob([n]))}catch{if(a)return a;throw new Error("immagine non leggibile")}let i=Math.max(e,1)/72,l=o.width/i,m=o.width,p=o.height,h=t.downsample!=="none"&&l>t.thresholdPpi;if(h){let f=t.targetPpi/l;m=Math.max(1,Math.round(o.width*f)),p=Math.max(1,Math.round(o.height*f))}if(!h&&a&&t.compression==="none")return o.close(),a;let g=h?be(o,o.width,o.height,m,p,t.downsample):(()=>{let f=X(m,p);return f.getContext("2d").drawImage(o,0,0),f})();o.close();let d;return t.compression==="auto"&&!$e(g)?d={bytes:await O(g,"image/jpeg",t.quality),ext:"jpeg"}:t.compression==="none"&&r==="jpeg"?d={bytes:await O(g,"image/jpeg",.95),ext:"jpeg"}:d={bytes:await O(g,"image/png"),ext:"png"},!h&&a&&d.bytes.length>=n.length?a:{...d,downsampled:h,recompressed:!0,before:s,after:d.bytes.length}}var c=n=>document.getElementById(n),Q=n=>parent.postMessage({pluginMessage:n},"*"),ie={smallest:{downsample:"bicubic",targetPpi:96,thresholdPpi:144,compression:"auto",quality:.6,rasterPpi:96},screen:{downsample:"bicubic",targetPpi:150,thresholdPpi:225,compression:"auto",quality:.8,rasterPpi:150},high:{downsample:"bicubic",targetPpi:220,thresholdPpi:330,compression:"auto",quality:.92,rasterPpi:220},max:{downsample:"none",targetPpi:300,thresholdPpi:450,compression:"none",quality:.95,rasterPpi:300}},Pe=["downsample","targetPpi","thresholdPpi","compression","quality","rasterPpi"],u={...z},k=[],W="Presentazione",F="slides",oe=[],le=()=>F==="slides"?"slide":"frame",j=!1;function Z(){let n=c("fontList");n.innerHTML="";let e=new Map;for(let t of oe)e.set(t.family,[...e.get(t.family)??[],t]);for(let[t,r]of e){let s=document.createElement("li"),a=u.fontMap[t]?.trim();s.classList.toggle("mapped",!!a);let o=[...new Set(r.map(m=>{let p=G(t,m.style,u);return p.face+(p.b?" grassetto":"")+(p.i?" corsivo":"")}))];s.innerHTML='<span class="st ok">Aa</span><span class="fam"><span class="name"></span><span class="meta"></span></span>',s.querySelector(".name").textContent=t;let i=r.reduce((m,p)=>m+p.chars,0);s.querySelector(".meta").textContent=`${i} car. \xB7 ${o.join(", ")}`;let l=document.createElement("input");l.type="text",l.placeholder="Sostituisci con\u2026",l.value=u.fontMap[t]??"",l.dataset.family=t,s.appendChild(l),n.appendChild(s)}if(!n.children.length){let t=document.createElement("li");t.innerHTML='<span class="st miss">\u2013</span><span class="name">Nessun testo rilevato</span>',n.appendChild(t)}}function Se(){let n={...u.fontMap};return document.querySelectorAll("#fontList input[data-family]").forEach(e=>{let t=e.value.trim();t?n[e.dataset.family]=t:delete n[e.dataset.family]}),n}function D(){let n=u;document.querySelectorAll("input[name=range]").forEach(e=>e.checked=e.value===n.range),document.querySelectorAll("input[name=mode]").forEach(e=>e.checked=e.value===n.mode),c("customRange").value=n.customRange,c("includeSkipped").checked=n.includeSkipped,c("slideWidthPt").value=String(n.slideWidthPt),c("transitions").checked=n.transitions,c("weightsAsFamily").checked=n.weightsAsFamily,c("widenText").checked=n.widenText,c("downsample").value=n.downsample,c("targetPpi").value=String(n.targetPpi),c("thresholdPpi").value=String(n.thresholdPpi),c("rasterPpi").value=String(n.rasterPpi),c("compression").value=n.compression,c("quality").value=String(n.quality),Z(),H()}function V(){let n=t=>document.querySelector(`input[name=${t}]:checked`)?.value,e=(t,r)=>{let s=parseFloat(c(t).value);return Number.isFinite(s)&&s>0?s:r};return{mode:n("mode")??"editable",range:n("range")??"all",customRange:c("customRange").value,includeSkipped:c("includeSkipped").checked,slideWidthPt:parseFloat(c("slideWidthPt").value)||0,transitions:c("transitions").checked,weightsAsFamily:c("weightsAsFamily").checked,widenText:c("widenText").checked,fontMap:Se(),downsample:c("downsample").value,targetPpi:e("targetPpi",150),thresholdPpi:Math.max(e("thresholdPpi",225),e("targetPpi",150)),compression:c("compression").value,quality:parseFloat(c("quality").value),rasterPpi:e("rasterPpi",150)}}function we(n){for(let[e,t]of Object.entries(ie))if(Pe.every(r=>t[r]===n[r]))return e;return"custom"}var ve={editable:"Testi, forme, tracciati, immagini e tabelle diventano oggetti nativi, modificabili. Solo ci\xF2 che PowerPoint non sa disegnare (sfocature, maschere, sfumature angolari) diventa immagine.",hybrid:"La grafica di ogni slide diventa un\u2019immagine di sfondo e i testi restano modificabili sopra: aspetto identico a Figma, testo correggibile.",image:"Ogni slide diventa un\u2019unica immagine: aspetto identico a Figma, ma nulla \xE8 modificabile."};function H(){let n=u;c("customRow").classList.toggle("hidden",n.range!=="custom"),c("thresholdRow").classList.toggle("hidden",n.downsample==="none"),c("targetPpi").toggleAttribute("disabled",n.downsample==="none"||j),c("textSection").classList.toggle("hidden",n.mode==="image"),c("transitionsRow").classList.toggle("hidden",F!=="slides"),c("vectorOpts").classList.toggle("hidden",n.mode!=="editable"),c("rasterLabel").textContent=n.mode==="editable"?"Elementi rasterizzati":n.mode==="hybrid"?"Immagine di sfondo":"Risoluzione slide";let e=n.compression==="auto";c("qualityBlock").classList.toggle("hidden",!e),c("qualityVal").textContent=Math.round(n.quality*100)+"%";{let a=c("quality"),o=(n.quality-+a.min)/(+a.max-+a.min);a.style.setProperty("--p",(o*100).toFixed(1)+"%")}let t=c("qualityPreset"),r=Array.from(t.options).map(a=>parseFloat(a.value));t.value=String(r.reduce((a,o)=>Math.abs(o-n.quality)<Math.abs(a-n.quality)?o:a)),c("preset").value=we(n),c("modeHint").textContent=ve[n.mode],c("itemsLabel").textContent=F==="slides"?"Slide":"Frame";let s=k[0];c("sizeHint").textContent=(n.slideWidthPt===0&&s?`${Math.round(s.width)} \xD7 ${Math.round(s.height)} pt. `:"")+`Le proporzioni seguono la prima ${le()}; ${F==="slides"?"le slide":"i frame"} di proporzioni diverse vengono centrat${F==="slides"?"e":"i"}. Il formato determina i ppi effettivi delle immagini.`,Le()}function Me(n,e){let t=new Set;for(let r of n.split(/[,;\s]+/).filter(Boolean)){let s=r.match(/^(\d*)\s*-\s*(\d*)$/);if(s)for(let a=Math.max(1,+s[1]||1);a<=Math.min(e,s[2]?+s[2]:e);a++)t.add(a);else/^\d+$/.test(r)&&+r>=1&&+r<=e&&t.add(+r)}return t.size}function Le(){let n=k.length,e=k.filter(s=>s.skipped).length,t=k.filter(s=>s.selected).length,r=n;u.range==="all"&&(r=u.includeSkipped?n:n-e),u.range==="selection"&&(r=t),u.range==="custom"&&(r=Me(u.customRange,n)),c("slideCount").textContent=F==="slides"?`${r} di ${n} slide verranno esportate`+(e?` \xB7 ${e} saltate`:"")+(t?` \xB7 ${t} selezionate`:""):n?`${r} di ${n} frame della pagina verranno esportati`+(t?` \xB7 ${t} selezionati`:""):"Nessun frame in questa pagina",c("includeSkipped").closest("label").classList.toggle("hidden",u.range!=="all"||!e),j||(c("export").disabled=r===0)}var se=0;function pe(n){let e=n.target;if(e.id==="preset"){let t=ie[e.value];t&&(u={...u,...t}),D()}else e.id==="qualityPreset"?(u={...V(),quality:parseFloat(e.value)},D()):(u=V(),(e.id==="weightsAsFamily"||e.dataset?.family)&&n.type==="change"&&Z(),H());clearTimeout(se),se=window.setTimeout(()=>Q({type:"save-settings",settings:u}),400)}document.querySelector("main").addEventListener("input",pe);document.querySelector("main").addEventListener("change",pe);var U=[],R=[];function T(n,e=!1){let t=c("status");t.textContent=n,t.classList.toggle("err",e)}function Y(n){j=n,c("export").disabled=n,c("cancel").textContent=n?"Annulla":"Chiudi",c("progress").classList.toggle("hidden",!n),document.querySelectorAll("main input, main select").forEach(e=>e.disabled=n),n||H()}var _=n=>n>1024*1024?(n/1024/1024).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";c("export").addEventListener("click",()=>{u=V(),U=[],R=[],Y(!0),T("Preparazione\u2026"),Q({type:"export",settings:u})});c("cancel").addEventListener("click",()=>Q(j?{type:"cancel"}:{type:"close"}));function Fe(n){let e=u;R.push(re(n.bytes,n.displayPt,e).then(t=>[n.ref,t]).catch(()=>[n.ref,null]))}async function Ee(n){T("Compressione delle immagini\u2026");let e=await Promise.all(R);R=[];let t=new Map,r=0,s=0,a=0,o=0;for(let[g,d]of e){if(!d){o++;continue}t.set(g,{bytes:d.bytes,ext:d.ext}),r+=d.before,s+=d.bytes.length,d.downsampled&&a++}T("Scrittura del file PowerPoint\u2026");let i=ne(U.filter(Boolean),t,{title:W,widthPt:n.widthPt,heightPt:n.heightPt,settings:u}),l=await ae(i);Te(l,`${(g=>g.replace(/[\\/:*?"<>|\u0000-\u001f]+/g,"_").trim()||"Presentazione")(W)}.pptx`);let p=[];n.rasterized&&p.push(`${n.rasterized} elementi resi come immagine (${n.warnings.join(", ")})`),a&&p.push(`${a} immagini sottocampionate`),o&&p.push(`${o} immagini non leggibili`),r&&p.push(`immagini ${_(r)} \u2192 ${_(s)}`);let h=n.total;T(`\u2713 Presentazione di ${h} ${h===1?le():F==="slides"?"slide":"frame"}, ${_(l.length)}`+(p.length?" \xB7 "+p.join(" \xB7 "):""))}function Te(n,e){let t=URL.createObjectURL(new Blob([n],{type:"application/vnd.openxmlformats-officedocument.presentationml.presentation"})),r=document.createElement("a");r.href=t,r.download=e,document.body.appendChild(r),r.click(),r.remove(),setTimeout(()=>URL.revokeObjectURL(t),1e4)}window.onmessage=async n=>{let e=n.data?.pluginMessage;if(e)switch(e.type){case"init":k=e.slides,W=e.docName,F=e.editor,u={...z,...e.settings,fontMap:{...e.settings.fontMap??{}}},D();break;case"slides":k=e.slides,H();break;case"fonts-used":oe=e.fonts,Z();break;case"slide":U[e.order]=e.slide;break;case"image":Fe(e.image);break;case"progress":c("progress").value=e.total?e.done/e.total:0,T(e.label);break;case"export-done":try{await Ee(e)}catch(t){T("Errore durante la scrittura della presentazione: "+(t instanceof Error?t.message:t),!0)}finally{U=[],Y(!1)}break;case"error":U=[],R=[],Y(!1),T(e.message,!0);break}};D();})();
+</script>
+</body>
+</html>

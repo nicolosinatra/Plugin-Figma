@@ -6,10 +6,54 @@
  * image:    ogni slide è un'unica immagine (fedeltà massima, nulla di modificabile)
  */
 export type ExportMode = 'editable' | 'hybrid' | 'image';
+
+/** App in cui verrà aperta la presentazione: il file è sempre un .pptx, ottimizzato per quell'app */
+export type Target = 'powerpoint' | 'keynote' | 'gslides' | 'canva';
+
+/**
+ * Funzioni che l'app di destinazione importa da un .pptx. Ciò che manca viene semplificato
+ * (spaziatura, effetti del testo, tratteggi) oppure reso come immagine dall'aspetto identico.
+ */
+export interface Caps {
+  /** ombra esterna su forme e immagini */
+  shadows: boolean;
+  innerShadow: boolean;
+  /** ombre e contorno del testo */
+  textEffects: boolean;
+  /** sfumature lineari e radiali */
+  grad: boolean;
+  /** sfumatura a rombo (percorso rettangolare di PowerPoint) */
+  gradDiamond: boolean;
+  /** trasparenza nei colori della sfumatura */
+  gradAlpha: boolean;
+  /** sfumature sui contorni */
+  gradStroke: boolean;
+  /** tracciati liberi (vettori, poligoni, operazioni booleane) */
+  paths: boolean;
+  /** immagini ritagliate in un rettangolo arrotondato o in un'ellisse */
+  picGeom: boolean;
+  letterSpacing: boolean;
+  smallCaps: boolean;
+  /** tratteggi personalizzati (altrimenti il tratteggio predefinito più vicino) */
+  customDash: boolean;
+  transitions: boolean;
+  /** pesi intermedi come famiglia ("Inter Medium") per impostazione predefinita */
+  weightNames: boolean;
+}
+
+export const CAPS: Record<Target, Caps> = {
+  powerpoint: { shadows: true, innerShadow: true, textEffects: true, grad: true, gradDiamond: true, gradAlpha: true, gradStroke: true, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: true, transitions: true, weightNames: false },
+  keynote: { shadows: true, innerShadow: false, textEffects: true, grad: true, gradDiamond: false, gradAlpha: true, gradStroke: false, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: false, transitions: true, weightNames: true },
+  gslides: { shadows: true, innerShadow: false, textEffects: false, grad: true, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: true, picGeom: true, letterSpacing: false, smallCaps: false, customDash: false, transitions: true, weightNames: false },
+  canva: { shadows: false, innerShadow: false, textEffects: false, grad: false, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: false, picGeom: false, letterSpacing: true, smallCaps: false, customDash: false, transitions: false, weightNames: false },
+};
+
+export const TARGET_NAME: Record<Target, string> = { powerpoint: 'PowerPoint', keynote: 'Keynote', gslides: 'Google Slides', canva: 'Canva' };
 export type Compression = 'auto' | 'png' | 'none';
 export type Downsample = 'none' | 'bicubic' | 'average';
 
 export interface Settings {
+  target: Target;
   mode: ExportMode;
   range: 'all' | 'selection' | 'custom';
   customRange: string;
@@ -19,6 +63,8 @@ export interface Settings {
   slideWidthPt: number;
   /** Converte le transizioni di Figma Slides in transizioni di PowerPoint/Keynote */
   transitions: boolean;
+  /** Numero di slide nativo (campo che si aggiorna), in basso */
+  slideNumbers: 'none' | 'left' | 'center' | 'right';
 
   // --- Testo ---
   /**
@@ -45,12 +91,14 @@ export interface Settings {
 export type Editor = 'slides' | 'design';
 
 export const DEFAULT_SETTINGS: Settings = {
+  target: 'powerpoint',
   mode: 'editable',
   range: 'all',
   customRange: '',
   includeSkipped: true,
   slideWidthPt: 960, // 13,333 in: widescreen 16:9 di PowerPoint/Keynote
   transitions: true,
+  slideNumbers: 'none',
   weightsAsFamily: false,
   widenText: true,
   fontMap: {},
@@ -113,6 +161,7 @@ export type Geom =
   | { kind: 'rect' }
   | { kind: 'roundRect'; r: number }
   | { kind: 'ellipse' }
+  | { kind: 'line' }
   | { kind: 'path'; paths: Path[] };
 
 export interface Run {
@@ -183,6 +232,8 @@ export interface ImageData {
   displayPt: number;
   /** esportazione di Figma (slide, sfondo o elemento rasterizzato) */
   raster: boolean;
+  /** porzione dell'immagine da tenere, in frazioni (zone appiattite: si esporta la slide intera) */
+  crop?: { x: number; y: number; w: number; h: number };
 }
 
 // Messaggi plugin -> UI

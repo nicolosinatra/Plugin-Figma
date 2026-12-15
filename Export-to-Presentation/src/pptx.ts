@@ -2,15 +2,18 @@
  * Scrittura del pacchetto .pptx (Office Open XML, PresentationML + DrawingML) a partire dal
  * modello intermedio. Si apre in PowerPoint, Keynote e Google Slides.
  */
-import type { Cell, El, Fill, Geom, Inset, Line, Para, Run, Settings, Shadow, SlideIR, Transition, Xf } from './shared';
+import { CAPS } from './shared';
+import type { Caps, Cell, El, Fill, Geom, Inset, Line, Para, Run, Settings, Shadow, SlideIR, Transition, Xf } from './shared';
 
 export interface Media { bytes: Uint8Array; ext: 'png' | 'jpeg' | 'gif' }
 export interface BuildOptions {
   title: string;
   widthPt: number;
   heightPt: number;
-  settings: Pick<Settings, 'fontMap' | 'weightsAsFamily'>;
+  settings: Pick<Settings, 'fontMap' | 'weightsAsFamily' | 'target' | 'slideNumbers'>;
 }
+
+const capsOf = (o: BuildOptions): Caps => CAPS[o.settings.target] ?? CAPS.powerpoint;
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -59,11 +62,16 @@ class SlideWriter {
   private ir: SlideIR;
   private media: Map<string, { name: string }>;
   private o: BuildOptions;
+  private caps: Caps;
 
-  constructor(ir: SlideIR, media: Map<string, { name: string }>, o: BuildOptions) {
+  private index: number;
+
+  constructor(ir: SlideIR, media: Map<string, { name: string }>, o: BuildOptions, index = 1) {
+    this.index = index;
     this.ir = ir;
     this.media = media;
     this.o = o;
+    this.caps = capsOf(o);
   }
 
   X = (x: number) => R((this.ir.ox + x * this.ir.scale) * EMU);
@@ -135,7 +143,11 @@ class SlideWriter {
     if (!l) return emptyAsNone ? '<a:ln><a:noFill/></a:ln>' : '';
     const w = clamp(this.L(l.width), 0, 20116800);
     let dash = '';
-    if (l.dash?.length && l.width > 0) {
+    if (l.dash?.length && l.width > 0 && !this.caps.customDash) {
+      // tratteggio predefinito più vicino: Keynote, Google Slides e Canva non leggono quelli personalizzati
+      const r = l.dash[0] / l.width;
+      dash = `<a:prstDash val="${r <= 1.5 ? 'sysDot' : r <= 3.5 ? 'sysDash' : r <= 6 ? 'dash' : 'lgDash'}"/>`;
+    } else if (l.dash?.length && l.width > 0) {
       const d = l.dash.length % 2 ? [...l.dash, ...l.dash] : l.dash;
       const ds: string[] = [];
       for (let i = 0; i < d.length; i += 2) ds.push(`<a:ds d="${Math.max(1, pct(d[i] / l.width))}" sp="${Math.max(1, pct(d[i + 1] / l.width))}"/>`);
@@ -164,6 +176,7 @@ class SlideWriter {
   geom(g: Geom | undefined, xf: Xf) {
     if (!g || g.kind === 'rect') return '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
     if (g.kind === 'ellipse') return '<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>';
+    if (g.kind === 'line') return '<a:prstGeom prst="line"><a:avLst/></a:prstGeom>';
     if (g.kind === 'roundRect') {
       const adj = clamp(R((g.r / Math.max(Math.min(xf.w, xf.h), 1e-6)) * 100000), 0, 50000);
       return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
@@ -192,8 +205,10 @@ class SlideWriter {
     let a = ` sz="${sz}" b="${f.b ? 1 : 0}" i="${f.i ? 1 : 0}"`;
     if (r.u) a += ' u="sng"';
     if (r.strike) a += ' strike="sngStrike"';
-    if (r.cap !== 'none') a += ` cap="${r.cap}"`;
-    if (Math.abs(r.spc) > 1e-3) a += ` spc="${clamp(R(r.spc * this.ir.scale * 100), -400000, 400000)}"`;
+    // maiuscoletto non disponibile: maiuscolo, l'aspetto più vicino
+    const cap = r.cap === 'small' && !this.caps.smallCaps ? 'all' : r.cap;
+    if (cap !== 'none') a += ` cap="${cap}"`;
+    if (Math.abs(r.spc) > 1e-3 && this.caps.letterSpacing) a += ` spc="${clamp(R(r.spc * this.ir.scale * 100), -400000, 400000)}"`;
     a += ' dirty="0"';
     const ln = r.line ? this.line(r.line, false) : '';
     const fill = r.fill && r.fill.type !== 'image' ? this.fill(r.fill) : '';
@@ -269,7 +284,7 @@ class SlideWriter {
   }
 
   transition(t: Transition | undefined) {
-    if (!t) return '';
+    if (!t || !this.caps.transitions) return '';
     const adv = t.advAfter !== undefined ? ` advTm="${R(t.advAfter * 1000)}"` : '';
     const spd = t.dur < 0.5 ? 'fast' : t.dur < 1 ? 'med' : 'slow';
     const ms = R(t.dur * 1000);
@@ -286,13 +301,27 @@ class SlideWriter {
   write(): string {
     const ir = this.ir;
     const bg = ir.bg ? `<p:bg><p:bgPr>${this.fill(ir.bg)}<a:effectLst/></p:bgPr></p:bg>` : '';
-    const els = ir.els.map((e) => this.el(e)?.xml ?? '').join('');
+    const els = ir.els.map((e) => this.el(e)?.xml ?? '').join('') + this.slideNumber();
     const tree = `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${els}</p:spTree>`;
     return `${XML}<p:sld ${NS}${ir.hidden ? ' show="0"' : ''}><p:cSld name="${esc(ir.name)}">${bg}${tree}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${this.transition(ir.transition)}</p:sld>`;
   }
 
   relsXml() {
     return relsXml(this.rels);
+  }
+
+  /** Numero di slide come campo nativo: si aggiorna se le slide vengono riordinate */
+  slideNumber() {
+    const pos = this.o.settings.slideNumbers;
+    if (!pos || pos === 'none') return '';
+    const W = R(this.o.widthPt * EMU), H = R(this.o.heightPt * EMU);
+    const m = R(Math.min(W, H) * 0.04), bw = R(W * 0.12), bh = R(H * 0.06);
+    const x = pos === 'left' ? m : pos === 'center' ? R((W - bw) / 2) : W - m - bw;
+    const algn = pos === 'left' ? 'l' : pos === 'center' ? 'ctr' : 'r';
+    const sz = clamp(R(this.o.heightPt * 0.022 * 100), 800, 4000);
+    const rPr = `<a:rPr lang="it-IT" sz="${sz}" dirty="0"><a:solidFill><a:srgbClr val="808080"/></a:solidFill><a:latin typeface="+mn-lt"/></a:rPr>`;
+    return `<p:sp><p:nvSpPr>${this.nv('Numero slide')}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${x}" y="${H - m - bh}"/><a:ext cx="${bw}" cy="${bh}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`
+      + `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="b"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="${algn}"/><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">${rPr}<a:t>${this.index}</a:t></a:fld></a:p></p:txBody></p:sp>`;
   }
 }
 
@@ -424,7 +453,7 @@ export function buildPptx(slides: SlideIR[], media: Map<string, Media>, o: Build
   add('ppt/slideLayouts/_rels/slideLayout1.xml.rels', relsXml([{ id: 'rId1', type: `${REL}/slideMaster`, target: '../slideMasters/slideMaster1.xml' }]));
 
   slides.forEach((s, i) => {
-    const w = new SlideWriter(s, named, o);
+    const w = new SlideWriter(s, named, o, i + 1);
     add(`ppt/slides/slide${i + 1}.xml`, w.write());
     add(`ppt/slides/_rels/slide${i + 1}.xml.rels`, w.relsXml());
   });

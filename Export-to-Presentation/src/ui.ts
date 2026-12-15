@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, Editor, ImageData, Settings, SlideInfo, SlideIR, ToPlugin, ToUI, UsedFont } from './shared';
+import { CAPS, DEFAULT_SETTINGS, Editor, ImageData, Settings, SlideInfo, SlideIR, TARGET_NAME, ToPlugin, ToUI, UsedFont } from './shared';
 import { buildPptx, fontFace, Media } from './pptx';
 import { zip } from './zip';
 import { encodeImage, EncodeReport } from './imaging';
@@ -74,6 +74,8 @@ function render() {
   const s = settings;
   document.querySelectorAll<HTMLInputElement>('input[name=range]').forEach((r) => (r.checked = r.value === s.range));
   document.querySelectorAll<HTMLInputElement>('input[name=mode]').forEach((r) => (r.checked = r.value === s.mode));
+  document.querySelectorAll<HTMLInputElement>('input[name=target]').forEach((r) => (r.checked = r.value === s.target));
+  $<HTMLSelectElement>('slideNumbers').value = s.slideNumbers;
   $('customRange').value = s.customRange;
   $('includeSkipped').checked = s.includeSkipped;
   $<HTMLSelectElement>('slideWidthPt').value = String(s.slideWidthPt);
@@ -97,6 +99,8 @@ function read(): Settings {
     return Number.isFinite(v) && v > 0 ? v : def;
   };
   return {
+    target: (radio('target') as Settings['target']) ?? 'powerpoint',
+    slideNumbers: $<HTMLSelectElement>('slideNumbers').value as Settings['slideNumbers'],
     mode: (radio('mode') as Settings['mode']) ?? 'editable',
     range: (radio('range') as Settings['range']) ?? 'all',
     customRange: $('customRange').value,
@@ -120,8 +124,22 @@ function matchPreset(s: Settings) {
   return 'custom';
 }
 
+const TARGET_HINT: Record<Settings['target'], string> = {
+  powerpoint: 'File .pptx con testi, forme, tracciati, sfumature e ombre nativi. Metodi di fusione, sfondi sfocati, sfocature e maschere diventano immagini dall’aspetto identico.',
+  keynote: 'File .pptx da aprire con Keynote (File › Apri). Come per PowerPoint, ma ombre interne, sfumature a rombo e contorni sfumati diventano immagini; i tratteggi diventano quelli di Keynote e i pesi intermedi dei font usano il loro nome (es. Inter Medium).',
+  gslides: 'File .pptx da importare in Google Slides (File › Importa slide, o caricandolo su Drive). Google Slides non ha spaziatura tra le lettere, maiuscoletto, ombre del testo né trasparenza nelle sfumature: il testo resta modificabile senza questi dettagli, le forme che li usano diventano immagini.',
+  canva: 'File .pptx da caricare su Canva (Crea un progetto › Importa file). L’import di Canva è limitato: testi, rettangoli, ellissi, linee e immagini restano modificabili; tracciati, sfumature e ombre diventano immagini dall’aspetto identico. Le transizioni non vengono esportate.',
+};
+
+const FONT_HINT: Record<Settings['target'], string> = {
+  powerpoint: 'PowerPoint usa i font installati sul computer di chi apre il file e sostituisce quelli che mancano. Scrivi accanto a una famiglia il font da usare al suo posto (es. <i>Arial</i>).',
+  keynote: 'Keynote usa i font installati sul Mac e sostituisce quelli che mancano. Scrivi accanto a una famiglia il font da usare al suo posto (es. <i>Helvetica Neue</i>).',
+  gslides: 'Google Slides usa solo i font del suo catalogo (Google Fonts): gli altri diventano Arial. Sostituisci le famiglie che non sono su Google Fonts con una che c’è (es. <i>Inter</i>).',
+  canva: 'Canva usa i font della sua libreria e sostituisce quelli che non ha (con Canva Pro puoi caricare i tuoi). Scrivi accanto a una famiglia il font da usare al suo posto.',
+};
+
 const MODE_HINT: Record<Settings['mode'], string> = {
-  editable: 'Testi, forme, tracciati, immagini e tabelle diventano oggetti nativi, modificabili. Solo ciò che PowerPoint non sa disegnare (sfocature, maschere, sfumature angolari) diventa immagine.',
+  editable: 'Testi, forme, tracciati, immagini e tabelle diventano oggetti nativi, modificabili. Solo ciò che l’app non sa disegnare diventa un’immagine, con lo stesso aspetto.',
   hybrid: 'La grafica di ogni slide diventa un’immagine di sfondo e i testi restano modificabili sopra: aspetto identico a Figma, testo correggibile.',
   image: 'Ogni slide diventa un’unica immagine: aspetto identico a Figma, ma nulla è modificabile.',
 };
@@ -132,7 +150,13 @@ function syncDependent() {
   $('thresholdRow').classList.toggle('hidden', s.downsample === 'none');
   $('targetPpi').toggleAttribute('disabled', s.downsample === 'none' || busy);
   $('textSection').classList.toggle('hidden', s.mode === 'image');
-  $('transitionsRow').classList.toggle('hidden', editor !== 'slides');
+  const caps = CAPS[s.target];
+  $('transitionsRow').classList.toggle('hidden', editor !== 'slides' || !caps.transitions);
+  $('transitionsLabel').textContent = s.target === 'powerpoint' ? 'Converti le transizioni (Smart Animate diventa Morph)' : 'Converti le transizioni';
+  $('targetHint').textContent = TARGET_HINT[s.target];
+  $('fontHint').innerHTML = FONT_HINT[s.target];
+  $('weightsAsFamily').closest('label')!.classList.toggle('hidden', s.target === 'gslides' || s.target === 'canva');
+  if (!busy) $('export').textContent = `Esporta per ${TARGET_NAME[s.target]}`;
   $('vectorOpts').classList.toggle('hidden', s.mode !== 'editable');
   $('rasterLabel').textContent = s.mode === 'editable' ? 'Elementi rasterizzati' : s.mode === 'hybrid' ? 'Immagine di sfondo' : 'Risoluzione slide';
   const lossy = s.compression === 'auto';
@@ -182,6 +206,11 @@ function onChange(e: Event) {
   if (t.id === 'preset') {
     const p = PRESETS[(t as HTMLSelectElement).value];
     if (p) settings = { ...settings, ...p };
+    render();
+  } else if ((t as HTMLInputElement).name === 'target') {
+    // ogni app ha il suo modo di chiamare i pesi intermedi dei font
+    const target = (t as HTMLInputElement).value as Settings['target'];
+    settings = { ...read(), target, weightsAsFamily: CAPS[target].weightNames };
     render();
   } else if (t.id === 'qualityPreset') {
     settings = { ...read(), quality: parseFloat((t as HTMLSelectElement).value) };
@@ -235,7 +264,7 @@ $('cancel').addEventListener('click', () => send(busy ? { type: 'cancel' } : { t
 
 function queueImage(img: ImageData) {
   const s = settings;
-  encoding.push(encodeImage(img.bytes, img.displayPt, s)
+  encoding.push(encodeImage(img.bytes, img.displayPt, s, img.crop)
     .then((m): [string, (Media & EncodeReport) | null] => [img.ref, m])
     .catch((): [string, null] => [img.ref, null]));
 }
@@ -254,7 +283,7 @@ async function assemble(msg: Extract<ToUI, { type: 'export-done' }>) {
     if (m.downsampled) downsampled++;
   }
 
-  setStatus('Scrittura del file PowerPoint…');
+  setStatus('Scrittura della presentazione…');
   const files = buildPptx(parts.filter(Boolean), media, {
     title: docName, widthPt: msg.widthPt, heightPt: msg.heightPt, settings,
   });

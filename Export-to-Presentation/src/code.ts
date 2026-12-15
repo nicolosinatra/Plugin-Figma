@@ -1,6 +1,6 @@
 /// <reference types="@figma/plugin-typings" />
 import {
-  DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, El, Fill, Geom, ImageData, Inset, Line, Para, Path, PathCmd, Run,
+  Caps, CAPS, DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, El, Fill, Geom, ImageData, Inset, Line, Para, Path, PathCmd, Run,
   Settings, Shadow, SlideInfo, SlideIR, Stop, ToPlugin, ToUI, Transition, UsedFont, Xf,
 } from './shared';
 
@@ -178,6 +178,9 @@ interface Ctx {
   reasons: Map<string, number>;
 }
 
+/** funzioni dell'app di destinazione (impostate a ogni esportazione) */
+let caps: Caps = CAPS.powerpoint;
+
 const images = new Map<string, number>(); // hash -> larghezza massima in pt
 const rasters: ImageData[] = [];
 let rasterCount = 0;
@@ -230,6 +233,9 @@ function simpleFill(p: Paint, w: number, h: number, op: number): Fill | 'raster'
   if (p.type === 'GRADIENT_LINEAR' || p.type === 'GRADIENT_RADIAL' || p.type === 'GRADIENT_DIAMOND') {
     const raw = p.gradientStops.map((g) => ({ pos: g.position, color: hex(g.color), alpha: g.color.a * a }));
     if (!raw.length) return null;
+    // ciò che l'app non sa disegnare diventa immagine, con lo stesso aspetto
+    if (!caps.grad || (p.type === 'GRADIENT_DIAMOND' && !caps.gradDiamond)) return 'raster';
+    if (!caps.gradAlpha && raw.some((g) => g.alpha < 0.999)) return 'raster';
     const inv = invT(p.gradientTransform);
     const W = Math.max(w, 1e-3), H = Math.max(h, 1e-3);
     const pt = (u: number, v: number) => { const [x, y] = applyT(inv, u, v); return [x * W, y * H]; };
@@ -281,7 +287,12 @@ async function paintToFill(p: Paint, w: number, h: number, op: number, ctx: Ctx)
   return { type: 'image', ref: 'img:' + p.imageHash, alpha: a, crop, fit };
 }
 
-function shadowsOf(n: SceneNode, op: number): Shadow[] | 'raster' {
+/**
+ * Ombre come in PowerPoint (una esterna e una interna). Per le forme, ciò che l'app non ha diventa
+ * 'raster'; per il testo (che deve restare modificabile) le ombre non disponibili vengono tolte.
+ * Le sfocature rendono comunque il nodo un'immagine.
+ */
+function shadowsOf(n: SceneNode, op: number, text = false): Shadow[] | 'raster' {
   if (!('effects' in n)) return [];
   const out: Shadow[] = [];
   let outer = false, inner = false;
@@ -289,11 +300,16 @@ function shadowsOf(n: SceneNode, op: number): Shadow[] | 'raster' {
     if (!e.visible) continue;
     if (e.type === 'DROP_SHADOW' || e.type === 'INNER_SHADOW') {
       const isInner = e.type === 'INNER_SHADOW';
+      const supported = isInner ? caps.innerShadow : caps.shadows;
+      const exotic = (e.blendMode && e.blendMode !== 'NORMAL') || (!isInner && (e.spread ?? 0) !== 0);
+      if (text) {
+        if (!caps.textEffects || !supported) continue; // semplificazione: il testo resta modificabile
+      } else if (!supported || exotic) return 'raster';
       if (isInner ? inner : outer) continue; // PowerPoint ne ammette una per tipo
       if (isInner) inner = true; else outer = true;
       out.push({ inner: isInner, color: hex(e.color), alpha: e.color.a * op, blur: e.radius, dx: e.offset.x, dy: e.offset.y });
     } else if (e.type === 'BACKGROUND_BLUR') {
-      // lo sfondo sfocato non esiste in PowerPoint: resta il riempimento semitrasparente
+      // gestito con l'appiattimento: la forma e ciò che le sta sotto diventano un'immagine
     } else return 'raster';
   }
   return out;
@@ -382,7 +398,7 @@ async function shapeEls(n: Shapeish, op: number, ctx: Ctx): Promise<El[] | 'rast
   if (strokePaints.length && (Number.isNaN(weight) || weight > 0)) {
     const top = strokePaints[strokePaints.length - 1];
     const f = top.type === 'IMAGE' ? 'raster' : simpleFill(top, w, h, op);
-    if (f === 'raster') return 'raster';
+    if (f === 'raster' || (f?.type === 'grad' && !caps.gradStroke)) return 'raster';
     lineFill = f;
   }
 
@@ -392,8 +408,7 @@ async function shapeEls(n: Shapeish, op: number, ctx: Ctx): Promise<El[] | 'rast
 
   if (n.type === 'LINE') {
     if (!lineFill) return [];
-    const geom: Geom = { kind: 'path', paths: [{ cmds: [['M', 0, 0], ['L', w, 0]], fill: false, stroke: true }] };
-    return [{ t: 'sp', name, xf: xfFromLocal(T, 0, 0, w, 0), geom, fill: null, line: lineOf(n, lineFill, weight), shadows }];
+    return [{ t: 'sp', name, xf: xfFromLocal(T, 0, 0, w, 0), geom: { kind: 'line' }, fill: null, line: lineOf(n, lineFill, weight), shadows }];
   }
 
   if (preset && !Number.isNaN(weight)) {
@@ -407,6 +422,7 @@ async function shapeEls(n: Shapeish, op: number, ctx: Ctx): Promise<El[] | 'rast
     const line = lineFill ? lineOf(n, lineFill, weight) : null;
     const xf0 = xfFromLocal(T, 0, 0, w, h);
     if (!fills.length && line) out.push({ t: 'sp', name, xf, geom, fill: null, line, shadows });
+    if (preset.kind !== 'rect' && !caps.picGeom && fills.some((f) => f.type === 'image')) return 'raster';
     fills.forEach((f, i) => {
       const top = i === fills.length - 1;
       const sh = i === 0 ? shadows : [];
@@ -422,6 +438,7 @@ async function shapeEls(n: Shapeish, op: number, ctx: Ctx): Promise<El[] | 'rast
   }
 
   // Tracciati: riempimento dalla fillGeometry, contorno dalla strokeGeometry (esatti per ogni allineamento)
+  if (!caps.paths) return 'raster';
   const xf = xfFromLocal(T, 0, 0, w, h);
   const fillPaths = vp(n.fillGeometry, true, false);
   fills.forEach((f, i) => {
@@ -537,12 +554,13 @@ function buildParas(segs: Seg[], align: Para['align'], op: number, strokeLine: L
 }
 
 async function textEls(n: TextNode, op: number, ctx: Ctx): Promise<El[] | 'raster'> {
-  const shadows = shadowsOf(n, op);
+  // il testo resta modificabile: le ombre e il contorno che l'app non ha vengono tolti, non rasterizzati
+  const shadows = shadowsOf(n, op, true);
   if (shadows === 'raster') return 'raster';
   if (visiblePaints(n.fills).some((p) => p.type === 'IMAGE')) return 'raster';
   let strokeLine: Line | null = null;
   const sp = visiblePaints(n.strokes);
-  if (sp.length && typeof n.strokeWeight === 'number' && n.strokeWeight > 0) {
+  if (caps.textEffects && sp.length && typeof n.strokeWeight === 'number' && n.strokeWeight > 0) {
     const f = simpleFill(sp[sp.length - 1], n.width, n.height, op);
     if (f && f !== 'raster') strokeLine = { fill: f, width: n.strokeWeight, cap: 'flat', join: 'round' };
   }
@@ -634,6 +652,8 @@ async function convNode(n: SceneNode, parentOp: number, ctx: Ctx): Promise<El[]>
   const op = parentOp * ('opacity' in n ? n.opacity : 1);
   if (op <= 0.001) return [];
   if (RASTER_TYPES[n.type]) return rasterEl(n, parentOp, ctx, RASTER_TYPES[n.type]);
+  // come in Pitchdeck: "[PNG]" nel nome del livello lo esporta come immagine
+  if (/\[(png|img)\]/i.test(n.name)) return rasterEl(n, parentOp, ctx, 'livelli marcati [PNG]');
 
   try {
     if (n.type === 'TEXT') {
@@ -646,6 +666,9 @@ async function convNode(n: SceneNode, parentOp: number, ctx: Ctx): Promise<El[]>
     if (n.type === 'GROUP' || n.type === 'FRAME' || n.type === 'COMPONENT' || n.type === 'INSTANCE' || n.type === 'COMPONENT_SET' || n.type === 'SECTION') {
       const kids = (n as ChildrenMixin).children as readonly SceneNode[];
       if (kids.some((c) => c.visible && 'isMask' in c && c.isMask)) return rasterEl(n, parentOp, ctx, 'maschere');
+      // in Figma l'opacità di un gruppo vale per l'insieme: se i livelli si sovrappongono, passarla
+      // a ciascuno cambierebbe l'aspetto (si vedrebbero attraverso), quindi diventa un'immagine
+      if ('opacity' in n && n.opacity < 0.999 && overlapsInside(n as SceneNode & ChildrenMixin)) return rasterEl(n, parentOp, ctx, 'gruppi semitrasparenti con livelli sovrapposti');
       const out: El[] = [];
       if (n.type !== 'GROUP' && n.type !== 'SECTION') {
         // contenitore: un gruppo che ha opacità propria la passa ai figli
@@ -692,6 +715,16 @@ async function convNode(n: SceneNode, parentOp: number, ctx: Ctx): Promise<El[]>
   }
   return rasterEl(n, parentOp, ctx, 'altri elementi');
 }
+
+/** Nel contenitore ci sono livelli visibili (o il suo riempimento) che si sovrappongono? */
+function overlapsInside(n: SceneNode & ChildrenMixin): boolean {
+  const boxes = n.children.filter((c) => c.visible).map(boundsOf).filter((b): b is Rect => !!b);
+  if ('fills' in n && visiblePaints((n as FrameNode).fills).length && boxes.length) return true;
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (rectsOverlap(boxes[i], boxes[j])) return true;
+  return false;
+}
+
+const rectsOverlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 /** L'elemento (non ritagliabile) esce dal riquadro? */
 function overflows(el: El, box: { x: number; y: number; w: number; h: number }): boolean {
@@ -748,12 +781,129 @@ function transitionOf(slide: Item): Transition | undefined {
   }
 }
 
-async function exportFull(node: SceneNode, ctx: Ctx, w: number): Promise<string> {
+async function exportFull(node: SceneNode, ctx: Ctx, w: number, crop?: ImageData['crop']): Promise<string> {
   const value = Math.max(0.1, Math.min(4, (ctx.s.rasterPpi / 72) * ctx.scale));
   const bytes = await node.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value } });
   const ref = 'r:' + ++rasterCount;
-  rasters.push({ ref, bytes, displayPt: w * ctx.scale, raster: true });
+  rasters.push({ ref, bytes, displayPt: w * ctx.scale, raster: true, crop });
   return ref;
+}
+
+// ---------------------------------------------------------------------------
+// Copie temporanee, nascoste all'utente
+// ---------------------------------------------------------------------------
+/** pagine dove possono restare copie temporanee (Design: anche un'altra pagina del file) */
+const tempPages = new Set<PageNode>();
+// lontano dalla griglia delle slide (che parte da 240, 240) ma non troppo: a -100000 la precisione
+// in virgola mobile cambia il rendering
+const OFF_CANVAS = -10000;
+
+/**
+ * Copia della slide con i soli livelli scelti, da esportare e poi rimuovere. Non deve comparire nella
+ * barra laterale: in Slides non è una slide (una slide clonata entra nella griglia) ma un frame fuori
+ * dall'area visibile con lo stesso sfondo; un frame nascosto non si può esportare. In Design va, se
+ * c'è, su un'altra pagina del file, senza auto layout perché togliere livelli non sposti gli altri.
+ */
+async function tempCopy(slide: Item, keep: (i: number) => boolean): Promise<FrameNode | Item> {
+  if (EDITOR === 'slides') {
+    const f = figma.createFrame();
+    f.name = TMP_MARKER + ' ' + slide.name; // subito: se qualcosa va storto la ripulisce cleanupTemp
+    // la posizione va data prima di aggiungere i livelli: spostando il frame dopo, Figma lo esporta vuoto
+    f.x = OFF_CANVAS;
+    f.y = OFF_CANVAS;
+    f.resize(slide.width, slide.height);
+    f.fills = slide.fills;
+    // niente effetti: le slide hanno un'ombra predefinita che Figma non esporta, ma su un frame sì
+    f.clipsContent = true;
+    slide.children.forEach((k, i) => {
+      if (!keep(i)) return;
+      const d = k.clone(); // finisce accanto all'originale: lo spostamento è immediato, senza ridisegno
+      f.appendChild(d);
+      d.relativeTransform = k.relativeTransform;
+    });
+    return f;
+  }
+  // prima la pagina, poi la copia: tra clone() e lo spostamento non deve esserci attesa
+  const other = figma.root.children.find((p) => p !== figma.currentPage);
+  let page = figma.currentPage;
+  if (other) {
+    try { await other.loadAsync(); page = other; } catch { /* resta sulla pagina corrente */ }
+  }
+  let c = slide.clone() as Item;
+  c.name = TMP_MARKER + ' ' + slide.name;
+  page.appendChild(c);
+  tempPages.add(page);
+  if (c.type === 'INSTANCE') c = (c as InstanceNode).detachInstance() as unknown as Item;
+  if ('layoutMode' in c && c.layoutMode !== 'NONE') (c as FrameNode).layoutMode = 'NONE';
+  [...c.children].forEach((k, i) => { if (!keep(i)) k.remove(); });
+  return c;
+}
+
+// ---------------------------------------------------------------------------
+// Appiattimento di metodi di fusione e sfondi sfocati
+// ---------------------------------------------------------------------------
+const NORMAL_BLEND = new Set(['NORMAL', 'PASS_THROUGH']);
+
+/** Il livello dipende da ciò che ha sotto (metodo di fusione o sfondo sfocato)? */
+function needsBackdrop(n: SceneNode): boolean {
+  if (!n.visible) return false;
+  if ('blendMode' in n && !NORMAL_BLEND.has(n.blendMode)) return true;
+  if ('effects' in n && n.effects.some((e) => e.visible && (e.type === 'BACKGROUND_BLUR' || (('blendMode' in e) && e.blendMode && e.blendMode !== 'NORMAL')))) return true;
+  const paints = [('fills' in n ? n.fills : []), ('strokes' in n ? n.strokes : [])];
+  for (const p of paints) if (Array.isArray(p) && (p as Paint[]).some((x) => x.visible !== false && x.blendMode && x.blendMode !== 'NORMAL')) return true;
+  if (n.type === 'TEXT' && n.fills === figma.mixed) {
+    if (n.getStyledTextSegments(['fills']).some((seg) => (seg.fills as Paint[]).some((x) => x.visible !== false && x.blendMode && x.blendMode !== 'NORMAL'))) return true;
+  }
+  return 'children' in n && n.type !== 'BOOLEAN_OPERATION' ? n.children.some(needsBackdrop) : false;
+}
+
+interface Zone { top: number; members: Set<number>; b: { x: number; y: number; w: number; h: number } }
+
+/**
+ * Zone da appiattire, come le "regioni atomiche" dell'appiattitore di InDesign: un livello con metodo
+ * di fusione o sfondo sfocato, insieme a tutti i livelli sotto di lui che toccano la zona, diventa
+ * un'unica immagine ritagliata sulla zona. I livelli sopra e quelli che non la toccano restano nativi.
+ */
+function flattenZones(kids: readonly SceneNode[], ctx: Ctx, W: number, H: number): Zone[] {
+  const box = kids.map((k) => (k.visible ? renderBox(k, ctx) : null));
+  const hit = (a: Zone['b'], b: Zone['b'] | null) => !!b && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const grow = (z: Zone, b: Zone['b']) => {
+    const x0 = Math.min(z.b.x, b.x), y0 = Math.min(z.b.y, b.y);
+    z.b = { x: x0, y: y0, w: Math.max(z.b.x + z.b.w, b.x + b.w) - x0, h: Math.max(z.b.y + z.b.h, b.y + b.h) - y0 };
+  };
+  let zones: Zone[] = [];
+  kids.forEach((k, i) => {
+    if ('isMask' in k && k.isMask) return;
+    if (box[i] && needsBackdrop(k)) zones.push({ top: i, members: new Set([i]), b: { ...box[i]! } });
+  });
+  for (let changed = true; changed;) {
+    changed = false;
+    // ogni livello sotto la cima della zona che la tocca ne fa parte
+    for (const z of zones) {
+      for (let i = 0; i < z.top; i++) {
+        if (z.members.has(i) || !box[i] || ('isMask' in kids[i] && (kids[i] as SceneNode & { isMask: boolean }).isMask)) continue;
+        if (hit(z.b, box[i])) { z.members.add(i); grow(z, box[i]!); changed = true; }
+      }
+    }
+    // zone che si toccano diventano una sola immagine
+    outer: for (let a = 0; a < zones.length; a++) for (let b = a + 1; b < zones.length; b++) {
+      if (!hit(zones[a].b, zones[b].b)) continue;
+      const za = zones[a], zb = zones[b];
+      zb.members.forEach((m) => za.members.add(m));
+      za.top = Math.max(za.top, zb.top);
+      grow(za, zb.b);
+      zones = zones.filter((z) => z !== zb);
+      changed = true;
+      break outer;
+    }
+  }
+  // dentro la slide, su pixel interi
+  for (const z of zones) {
+    const x0 = Math.max(0, Math.floor(z.b.x)), y0 = Math.max(0, Math.floor(z.b.y));
+    const x1 = Math.min(W, Math.ceil(z.b.x + z.b.w)), y1 = Math.min(H, Math.ceil(z.b.y + z.b.h));
+    z.b = { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+  }
+  return zones.filter((z) => z.b.w > 0 && z.b.h > 0);
 }
 
 async function convertSlide(slide: Item, s: Settings, scale: number, W: number, H: number): Promise<{ ir: SlideIR; reasons: Map<string, number> }> {
@@ -762,7 +912,7 @@ async function convertSlide(slide: Item, s: Settings, scale: number, W: number, 
   const ir: SlideIR = {
     name: slide.name, w, h, scale, ox: (W - w * scale) / 2, oy: (H - h * scale) / 2,
     bg: null, els: [], hidden: !!slide.isSkippedSlide,
-    transition: s.transitions ? transitionOf(slide) : undefined,
+    transition: s.transitions && caps.transitions ? transitionOf(slide) : undefined,
   };
   const full: Xf = { x: 0, y: 0, w, h, rot: 0, flipH: false };
 
@@ -772,14 +922,14 @@ async function convertSlide(slide: Item, s: Settings, scale: number, W: number, 
   }
 
   if (s.mode === 'hybrid') {
-    // copia temporanea senza testi -> immagine di sfondo; i testi originali diventano caselle di testo
-    const clone = slide.clone() as Item;
-    clone.name = TMP_MARKER + ' ' + slide.name;
+    // copia temporanea con i testi trasparenti -> immagine di sfondo; i testi originali diventano caselle
+    // di testo (opacità 0 e non "nascosti": negli auto layout un livello nascosto sposta gli altri)
+    const copy = await tempCopy(slide, () => true);
     try {
-      for (const t of clone.findAllWithCriteria({ types: ['TEXT'] })) t.visible = false;
-      ir.els.push({ t: 'pic', name: 'Sfondo', xf: full, ref: await exportFull(clone, ctx, w), alpha: 1 });
+      for (const t of copy.findAllWithCriteria({ types: ['TEXT'] })) t.opacity = 0;
+      ir.els.push({ t: 'pic', name: 'Sfondo', xf: full, ref: await exportFull(copy, ctx, w), alpha: 1 });
     } finally {
-      clone.remove();
+      copy.remove();
     }
     ir.els.push(...(await textOnly(slide.children, 1, ctx)));
     return { ir, reasons: ctx.reasons };
@@ -792,14 +942,12 @@ async function convertSlide(slide: Item, s: Settings, scale: number, W: number, 
     const f = await paintToFill(p, w, h, 1, ctx);
     if (f === 'raster') {
       bgFills.length = 0;
-      const clone = slide.clone() as Item;
-      clone.name = TMP_MARKER + ' ' + slide.name;
+      const copy = await tempCopy(slide, () => false);
       try {
-        for (const c of [...clone.children]) c.remove();
-        ir.els.push({ t: 'pic', name: 'Sfondo', xf: full, ref: await exportFull(clone, ctx, w), alpha: 1 });
+        ir.els.push({ t: 'pic', name: 'Sfondo', xf: full, ref: await exportFull(copy, ctx, w), alpha: 1 });
         note(ctx, 'sfondi non convertibili');
       } finally {
-        clone.remove();
+        copy.remove();
       }
       break;
     }
@@ -815,9 +963,26 @@ async function convertSlide(slide: Item, s: Settings, scale: number, W: number, 
     }
   }
   if (slide.children.some((c) => c.visible && 'isMask' in c && c.isMask)) note(ctx, 'maschere sulla slide (ignorate)');
-  for (const c of slide.children) {
+
+  const kids = slide.children;
+  const zones = flattenZones(kids, ctx, w, h);
+  const zoneOf = new Map<number, Zone>();
+  for (const z of zones) for (const m of z.members) zoneOf.set(m, z);
+  for (let i = 0; i < kids.length; i++) {
+    const c = kids[i];
     if ('isMask' in c && c.isMask) continue;
-    ir.els.push(...(await convNode(c, 1, ctx)));
+    const z = zoneOf.get(i);
+    if (!z) { ir.els.push(...(await convNode(c, 1, ctx))); continue; }
+    if (z.top !== i) continue; // va nell'immagine della zona, al posto del livello più in alto
+    const copy = await tempCopy(slide, (j) => z.members.has(j));
+    try {
+      const crop = { x: z.b.x / w, y: z.b.y / h, w: z.b.w / w, h: z.b.h / h };
+      const ref = await exportFull(copy, ctx, z.b.w, crop);
+      ir.els.push({ t: 'pic', name: 'Fusione appiattita', xf: { x: z.b.x, y: z.b.y, w: z.b.w, h: z.b.h, rot: 0, flipH: false }, ref, alpha: 1 });
+      note(ctx, 'metodi di fusione e sfondi sfocati (appiattiti)');
+    } finally {
+      copy.remove();
+    }
   }
   return { ir, reasons: ctx.reasons };
 }
@@ -835,12 +1000,13 @@ function cleanupTemp() {
       else if (n.type === 'SECTION') walk(n.children);
     }
   };
-  walk(figma.currentPage.children);
+  for (const p of new Set([figma.currentPage, ...tempPages])) walk(p.children);
 }
 
 async function runExport(s: Settings) {
   cancelled = false;
   cleanupTemp();
+  caps = CAPS[s.target] ?? CAPS.powerpoint;
   images.clear();
   rasters.length = 0;
   rasterCount = 0;

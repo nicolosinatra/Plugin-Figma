@@ -6,7 +6,7 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc",
-    "test": "node --experimental-strip-types test/make-sample.ts"
+    "test": "esbuild test/make-sample.ts --bundle --platform=node --format=esm --outfile=test/tmp/make-sample.mjs --log-level=warning && node test/tmp/make-sample.mjs"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.143.0",

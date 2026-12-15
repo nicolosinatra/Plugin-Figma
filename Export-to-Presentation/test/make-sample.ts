@@ -1,10 +1,10 @@
 // Genera una presentazione di prova con tutti i tipi di elemento del modello intermedio.
-// Uso: node --experimental-strip-types test/make-sample.ts [uscita.pptx]
+// Uso: npm test -- [uscita.pptx] [powerpoint|keynote|gslides|canva]
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
-import { buildPptx, type Media } from '../src/pptx.ts';
-import { zip } from '../src/zip.ts';
-import type { El, Para, Run, SlideIR } from '../src/shared.ts';
+import { buildPptx, type Media } from '../src/pptx';
+import { zip } from '../src/zip';
+import { CAPS, type El, type Para, type Run, type SlideIR, type Target } from '../src/shared';
 
 /** PNG RGB con una sfumatura, senza dipendenze */
 function png(w: number, h: number): Uint8Array {
@@ -56,7 +56,7 @@ const els: El[] = [
   { t: 'sp', name: 'Curva', xf: { x: 1300, y: 650, w: 400, h: 120, rot: 0, flipH: false }, geom: { kind: 'path', paths: [{ fill: false, stroke: true, cmds: [
     ['M', 0, 120], ['C', 100, 0, 300, 0, 400, 120],
   ] }] }, fill: null, line: { fill: { type: 'solid', color: 'F24822', alpha: 1 }, width: 6, cap: 'rnd', join: 'round' }, shadows: [] },
-  { t: 'sp', name: 'Freccia', xf: { x: 120, y: 700, w: 600, h: 0, rot: 0, flipH: false }, geom: { kind: 'path', paths: [{ fill: false, stroke: true, cmds: [['M', 0, 0], ['L', 600, 0]] }] },
+  { t: 'sp', name: 'Freccia', xf: { x: 120, y: 700, w: 600, h: 0, rot: 0, flipH: false }, geom: { kind: 'line' },
     fill: null, line: { fill: { type: 'solid', color: '1E1E1E', alpha: 1 }, width: 3, cap: 'flat', join: 'miter', tail: 'triangle' }, shadows: [] },
   { t: 'grp', name: 'Gruppo immagini', children: [
     { t: 'pic', name: 'Foto', xf: { x: 120, y: 760, w: 320, h: 240, rot: 0, flipH: false }, ref: 'img:a', alpha: 1, crop: { l: 0.1, t: 0, r: 0.1, b: 0 } },
@@ -85,7 +85,9 @@ const slides: SlideIR[] = [
 ];
 
 const media = new Map<string, Media>([['img:a', { bytes: png(400, 300), ext: 'png' }]]);
-const files = buildPptx(slides, media, { title: 'Prova <Export>', widthPt: 960, heightPt: 540, settings: { fontMap: { Inter: '' }, weightsAsFamily: true } });
+// uso: make-sample.ts [uscita.pptx] [powerpoint|keynote|gslides|canva]
+const target = (process.argv[3] ?? 'powerpoint') as Target;
+const files = buildPptx(slides, media, { title: 'Prova <Export>', widthPt: 960, heightPt: 540, settings: { fontMap: { Inter: '' }, weightsAsFamily: CAPS[target].weightNames, target, slideNumbers: 'right' } });
 const out = process.argv[2] ?? 'sample.pptx';
 writeFileSync(out, await zip(files));
 console.log(`${out}: ${files.length} parti`);

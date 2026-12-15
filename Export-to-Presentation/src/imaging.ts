@@ -62,13 +62,26 @@ function hasAlpha(c: HTMLCanvasElement) {
   return false;
 }
 
+/** Ritaglia una porzione (in frazioni) dell'immagine, senza perdita */
+async function cropImage(bytes: Uint8Array, c: { x: number; y: number; w: number; h: number }): Promise<Uint8Array> {
+  const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
+  const x = Math.round(c.x * bmp.width), y = Math.round(c.y * bmp.height);
+  const w = Math.max(1, Math.min(bmp.width - x, Math.round(c.w * bmp.width)));
+  const h = Math.max(1, Math.min(bmp.height - y, Math.round(c.h * bmp.height)));
+  const cv = makeCanvas(w, h);
+  cv.getContext('2d')!.drawImage(bmp, x, y, w, h, 0, 0, w, h);
+  bmp.close();
+  return canvasToBytes(cv, 'image/png');
+}
+
 export interface EncodeReport { downsampled: boolean; recompressed: boolean; before: number; after: number }
 
 /**
  * Sottocampiona l'immagine se supera la soglia di ppi alla dimensione in cui compare nella slide,
  * poi la comprime: JPEG se opaca, PNG se trasparente (oppure sempre PNG, o nessuna ricompressione).
  */
-export async function encodeImage(bytes: Uint8Array, displayPt: number, s: Settings): Promise<Media & EncodeReport> {
+export async function encodeImage(bytes: Uint8Array, displayPt: number, s: Settings, crop?: { x: number; y: number; w: number; h: number }): Promise<Media & EncodeReport> {
+  if (crop) bytes = await cropImage(bytes, crop);
   const fmt = sniff(bytes);
   const before = bytes.length;
   const keep = fmt ? { bytes, ext: fmt, downsampled: false, recompressed: false, before, after: before } : null;

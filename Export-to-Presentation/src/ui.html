@@ -137,6 +137,22 @@
 <body>
 <main>
   <div class="row">
+    <label>Esporta per</label>
+    <div class="seg" id="targetSeg">
+      <label><input type="radio" name="target" value="powerpoint" />PowerPoint</label>
+      <label><input type="radio" name="target" value="keynote" />Keynote</label>
+    </div>
+  </div>
+  <div class="row">
+    <label></label>
+    <div class="seg">
+      <label><input type="radio" name="target" value="gslides" />Google Slides</label>
+      <label><input type="radio" name="target" value="canva" />Canva</label>
+    </div>
+  </div>
+  <p class="hint" id="targetHint"></p>
+
+  <div class="row">
     <label for="preset">Predefinito</label>
     <select id="preset">
       <option value="smallest">Dimensione file minima</option>
@@ -180,14 +196,24 @@
   </div>
   <p class="hint" id="modeHint"></p>
 
-  <label class="check" id="transitionsRow"><input type="checkbox" id="transitions" /><span>Converti le transizioni (Smart Animate diventa Morph)</span></label>
+  <label class="check" id="transitionsRow"><input type="checkbox" id="transitions" /><span id="transitionsLabel">Converti le transizioni (Smart Animate diventa Morph)</span></label>
+
+  <div class="row">
+    <label for="slideNumbers">Numeri slide</label>
+    <select id="slideNumbers">
+      <option value="none">Nessuno</option>
+      <option value="left">In basso a sinistra</option>
+      <option value="center">In basso al centro</option>
+      <option value="right">In basso a destra</option>
+    </select>
+  </div>
 
   <div id="textSection">
     <h2>Testo e font</h2>
     <label class="check"><input type="checkbox" id="weightsAsFamily" /><span>Pesi intermedi con il loro nome (es. <i>Helvetica Neue Medium</i>) invece di Normale/Grassetto — solo per font statici installati, non per i font variable</span></label>
     <label class="check"><input type="checkbox" id="widenText" /><span>Allarga di poco le caselle di testo, perché le righe non vadano a capo in modo diverso da Figma</span></label>
     <ul id="fontList"></ul>
-    <p class="hint">PowerPoint e Keynote usano i font installati sul computer di chi apre il file: se mancano li sostituiscono. Scrivi accanto a una famiglia il font da usare al suo posto (es. <i>Arial</i>).</p>
+    <p class="hint" id="fontHint"></p>
   </div>
 
   <h2>Compressione immagini</h2>

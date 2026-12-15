@@ -254,6 +254,8 @@ async function tempClone(slide: Item): Promise<Item> {
     c.name = TMP_MARKER + ' ' + slide.name;
     page.appendChild(c); // fuori dalle sezioni, per poterla ritrovare e rimuovere
     if (c.type === 'INSTANCE') c = (c as InstanceNode).detachInstance() as unknown as Item;
+    // senza auto layout: togliendo dei livelli gli altri non devono spostarsi
+    if ('layoutMode' in c && c.layoutMode !== 'NONE') (c as FrameNode).layoutMode = 'NONE';
     tempPages.add(page);
   }
   return c;

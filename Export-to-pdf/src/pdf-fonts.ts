@@ -17,6 +17,7 @@ import {
   PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream,
 } from 'pdf-lib';
 import { addPt, Box, boxOf, emptyBox, fmtNum, IDENTITY, interpret, invert, Mat, mul, pdfLiteral, Tok } from './content';
+import { replacePageContents } from './pdf-compat';
 
 const N = (s: string) => PDFName.of(s);
 
@@ -1261,11 +1262,9 @@ export async function embedRealFonts(doc: PDFDocument, fonts: LoadedFont[], onPr
     const res = page.node.Resources();
     const contents = page.node.Contents();
     if (!res || !contents) continue;
-    const refs: PDFRef[] = [];
     const parts: Uint8Array[] = [];
     if (contents instanceof PDFArray) {
       for (const r of contents.asArray()) {
-        if (r instanceof PDFRef) refs.push(r);
         const b = streamBytes(lookup(doc, r));
         if (b) parts.push(b);
       }
@@ -1280,11 +1279,8 @@ export async function embedRealFonts(doc: PDFDocument, fonts: LoadedFont[], onPr
     for (const [si, bytes] of out) {
       const st = rw.streams[si];
       if (st.ref) { writeForm(st.ref, bytes); continue; }
-      const ref = ctx.register(ctx.flateStream(bytes));
-      const old = page.node.get(N('Contents'));
-      page.node.set(N('Contents'), ref);
-      if (old instanceof PDFRef) refs.push(old);
-      for (const r of refs) ctx.delete(r);
+      // gli stream "q"/"Q" di pdf-lib sono condivisi tra le pagine scalate: si eliminano solo se orfani
+      replacePageContents(doc, page, bytes);
     }
   }
 

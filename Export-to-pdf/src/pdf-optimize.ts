@@ -25,20 +25,20 @@ async function pipe(data: Uint8Array, t: CompressionStream | DecompressionStream
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(t);
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
-const inflate = (d: Uint8Array) => pipe(d, new DecompressionStream('deflate'));
-const deflate = (d: Uint8Array) => pipe(d, new CompressionStream('deflate'));
+export const inflate = (d: Uint8Array) => pipe(d, new DecompressionStream('deflate'));
+export const deflate = (d: Uint8Array) => pipe(d, new CompressionStream('deflate'));
 
-function lookup(doc: PDFDocument, o: PDFObject | undefined): PDFObject | undefined {
+export function lookup(doc: PDFDocument, o: PDFObject | undefined): PDFObject | undefined {
   return o instanceof PDFRef ? doc.context.lookup(o) : o;
 }
 
-const num = (doc: PDFDocument, o: PDFObject | undefined) => {
+export const num = (doc: PDFDocument, o: PDFObject | undefined) => {
   const v = lookup(doc, o);
   return v instanceof PDFNumber ? v.asNumber() : undefined;
 };
 
 /** Nome del filtro, se ce n'è uno solo (Figma scrive [ /DCTDecode ] come array) */
-function singleFilter(doc: PDFDocument, d: PDFDict): string | null | undefined {
+export function singleFilter(doc: PDFDocument, d: PDFDict): string | null | undefined {
   const f = lookup(doc, d.get(N('Filter')));
   if (!f) return null;
   if (f instanceof PDFName) return f.decodeText();
@@ -95,7 +95,7 @@ function unpredictPng(data: Uint8Array, colors: number, columns: number): Uint8A
 }
 
 /** Decodifica i pixel di un'immagine Flate 8 bit (1 o 3 componenti) */
-async function decodeFlatePixels(doc: PDFDocument, s: PDFRawStream, comps: number, w: number): Promise<Uint8Array | null> {
+export async function decodeFlatePixels(doc: PDFDocument, s: PDFRawStream, comps: number, w: number): Promise<Uint8Array | null> {
   let raw: Uint8Array = await inflate(s.contents);
   const parms = lookup(doc, s.dict.get(N('DecodeParms')));
   const p = parms instanceof PDFArray ? lookup(doc, parms.get(0)) : parms;

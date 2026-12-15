@@ -20,6 +20,9 @@ con controllo su qualità e compressione delle immagini, sul modello di *Esporta
 | Extra | Ricompressione JPEG delle immagini che Figma scrive senza perdita; unione delle immagini ripetute |
 | Font | **Incorpora i font**: il testo resta testo reale invece di diventare tracciati |
 | Google Fonts | I font usati e disponibili su Google Fonts vengono scaricati automaticamente (disattivabile) |
+| Conversione colore | Nessuna conversione / Converti nella destinazione: sRGB IEC61966-2.1, Display P3, Adobe RGB (1998) |
+| Inclusione profili | Includi il profilo (colori etichettati ICC) / Non includere profili (DeviceRGB) |
+| Trasparenza | **Mantieni** (come PDF/X-4), **Solo fusioni** (predefinito) o **Appiattisci** (come PDF/X-1a), con risoluzione delle aree appiattite |
 
 ## Figma Design
 
@@ -46,6 +49,52 @@ L'export PDF nativo di Figma (`exportAsync({ format: 'PDF' })`) non ha parametri
    (JPEG alla qualità scelta, oppure ZIP senza perdita), mantenendo il profilo colore originale.
 5. Le maschere di trasparenza completamente opache, che Figma aggiunge a ogni immagine, vengono rimosse.
    Le altre vengono sottocampionate insieme all'immagine e restano senza perdita.
+
+## Colore e trasparenza
+
+Sul modello di *Output* e *Avanzate* di InDesign.
+
+- **Perché "Solo fusioni" è il predefinito.** Anteprima e Safari (Core Graphics) ignorano lo spazio
+  colore dei gruppi di trasparenza, anche quello della pagina, e calcolano i metodi di fusione nello
+  spazio dello schermo su cui disegnano. Su un Mac con schermo P3 un gradiente in *Luce intensa* esce
+  quindi più chiaro o giallastro, qualunque cosa dichiari il PDF. Per questo i livelli con un metodo di
+  fusione, e quelli sotto che toccano, vengono appiattiti in un'immagine. Opacità e ombre non cambiano
+  tinta e restano vettoriali.
+- **Spazio di fusione della trasparenza.** Figma non dichiara in che spazio colore vanno calcolati i
+  metodi di fusione (Luce intensa, Moltiplica…) e le trasparenze. Anteprima e Safari li calcolano allora
+  nello spazio dello schermo (Display P3 sui Mac recenti), e per esempio un gradiente verde in *Luce
+  intensa* vira al giallo. Ogni pagina diventa un gruppo di trasparenza nello spazio RGB del documento,
+  come *Modifica › Spazio di fusione trasparenza › RGB documento* in InDesign. Il calcolo resta nello
+  spazio del documento anche quando i colori vengono convertiti in un altro profilo, perché è lì che lo fa Figma.
+- **Conversione colore.** Con *Converti nella destinazione* vengono convertiti, con intento
+  colorimetrico relativo, i colori piatti, le sfumature (comprese le funzioni PostScript che usa Figma,
+  ricampionate a 16 bit) e le immagini. Il profilo ICC di destinazione viene generato dal plugin. Gli
+  elementi che non si possono convertire (profili a tabella, sfumature a maglia) restano con il loro
+  profilo, quindi i colori restano corretti. Le maschere di trasparenza non vengono toccate.
+- **Inclusione profili.** I profili sRGB che Figma ripete in ogni slide diventano uno solo. Con
+  *Non includere profili* i colori diventano DeviceRGB.
+- **Appiattisci.** Come l'appiattitore di InDesign, lavora per "regioni atomiche".
+  Diventano un'unica immagine di sfondo, alla risoluzione scelta, i livelli con trasparenza, metodo
+  di fusione, effetti o maschera, e quelli sotto di loro che li toccano. Tutti gli altri restano
+  vettoriali sopra l'immagine, testo compreso. Il plugin esporta con Figma una copia temporanea
+  della slide in cui, come primo livello, c'è un rettangolo segnaposto a tinta unita (Figma esporta
+  sempre lo sfondo pieno della slide, quindi l'immagine deve stare dentro lo stesso PDF). Poi
+  l'interfaccia sostituisce il segnaposto con l'immagine, direttamente nel PDF. L'immagine non passa
+  da Figma come riempimento: `createImage` rifiuta immagini oltre 4096 px e, con immagini pesanti,
+  l'export PDF può scrivere una tinta unita al posto dell'immagine non ancora caricata.
+
+### Pagine scalate in Anteprima
+
+Quando la pagina è più piccola della slide (es. 960 pt contro 1920 px), Core Graphics, il motore PDF
+di macOS, sbaglia due cose:
+
+- ritaglia le maschere morbide al MediaBox trasformato dalla scala, e resta visibile solo un quarto;
+- sbaglia la scala delle sfumature sotto una maschera.
+
+Per evitarlo il MediaBox resta grande come la slide originale e il formato scelto va nel CropBox, che
+è quello che usano tutti i lettori. Inoltre i riempimenti con sfumatura (`/Pattern cs … scn … f`)
+diventano l'equivalente "tracciato di ritaglio + `sh`". Questo corregge anche le sfumature disegnate
+direttamente sulla pagina, che con la scala di pdf-lib restavano grandi come prima in qualsiasi lettore.
 
 ## Testo e font incorporati
 
@@ -114,6 +163,9 @@ riconosciuti e restano tracciati.
 
 Test: `test/make-figma-like.ts` genera un PDF con la stessa struttura di Figma,
 `test/run-fonts.ts` esegue la sostituzione da riga di comando.
+`npm run test:pipeline -- in.pdf out.pdf 960 convert p3 include` esegue la scala della pagina, la
+riscrittura delle sfumature e la gestione colore su un PDF esportato (senza font né immagini JPEG,
+che richiedono il browser).
 
 ## Sviluppo
 
@@ -132,6 +184,8 @@ Struttura:
 - `src/imaging.ts` – sottocampionamento/codifica JPEG-PNG via canvas
 - `src/pdf-optimize.ts` – ricompressione delle immagini nel PDF e deduplica
 - `src/pdf-fonts.ts`, `src/content.ts` – sostituzione dei tracciati con testo reale e font incorporati
+- `src/pdf-color.ts`, `src/icc.ts` – spazio di fusione, conversione colore e profili ICC
+- `src/pdf-compat.ts` – scala delle pagine e sfumature compatibili con Anteprima
 - `src/google-fonts.ts` – ricerca e download dei font dal repository di Google Fonts
 - `src/zip.ts` – archivio ZIP per l'export in PDF separati
 - `build.mjs` – build esbuild; l'UI viene inlinata in `dist/ui.html`

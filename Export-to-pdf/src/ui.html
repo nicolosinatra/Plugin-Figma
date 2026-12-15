@@ -255,6 +255,48 @@
       <label class="check"><input type="checkbox" id="dedupe" /><span>Unisci le immagini ripetute su più pagine</span></label>
     </div>
   </div>
+
+  <h2>Colore e trasparenza</h2>
+  <div class="box">
+    <div class="row wide end">
+      <label for="colorConversion">Conversione colore</label>
+      <select id="colorConversion">
+        <option value="none">Nessuna conversione</option>
+        <option value="convert">Converti nella destinazione</option>
+      </select>
+    </div>
+    <div class="row wide end" id="destRow">
+      <label for="destProfile">Destinazione</label>
+      <select id="destProfile">
+        <option value="srgb">sRGB IEC61966-2.1</option>
+        <option value="p3">Display P3</option>
+        <option value="adobergb">Adobe RGB (1998)</option>
+      </select>
+    </div>
+    <div class="row wide end">
+      <label for="profileInclusion">Inclusione profili</label>
+      <select id="profileInclusion">
+        <option value="include" id="includeOpt">Includi profilo di destinazione</option>
+        <option value="none">Non includere profili</option>
+      </select>
+    </div>
+    <p class="hint" id="colorHint"></p>
+    <div id="transparencyBlock">
+      <div class="row">
+        <label>Trasparenza</label>
+        <div class="seg">
+          <label><input type="radio" name="transparency" value="live" />Mantieni</label>
+          <label><input type="radio" name="transparency" value="blend" />Solo fusioni</label>
+          <label><input type="radio" name="transparency" value="flatten" />Appiattisci</label>
+        </div>
+      </div>
+      <div class="row wide" id="flattenRow">
+        <span style="color:var(--fg2)">Risoluzione delle aree appiattite</span>
+        <span class="unit" style="margin-left:auto"><input type="number" id="flattenPpi" min="72" max="1200" step="1" /> ppi</span>
+      </div>
+      <p class="hint" id="transparencyHint"></p>
+    </div>
+  </div>
 </main>
 
 <footer>

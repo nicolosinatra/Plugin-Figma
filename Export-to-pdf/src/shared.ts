@@ -1,5 +1,8 @@
 // Tipi condivisi tra il thread del plugin (code.ts) e l'interfaccia (ui.ts)
 
+/** Tinta del segnaposto dello sfondo appiattito: valori a 8 bit improbabili in un progetto */
+export const FLAT_MARKER = { r: 3 / 255, g: 251 / 255, b: 7 / 255 };
+
 export type ExportMode = 'vector' | 'raster';
 export type Compression = 'auto' | 'jpeg' | 'png' | 'none';
 export type Downsample = 'none' | 'bicubic' | 'average';
@@ -32,6 +35,20 @@ export interface Settings {
 
   /** single: un unico PDF con tutte le pagine; separate: un PDF per slide/frame, in un archivio ZIP */
   grouping: 'single' | 'separate';
+
+  // --- Colore e trasparenza (come "Output" e "Avanzate" in InDesign) ---
+  /** none: i valori restano quelli del documento; convert: converte nel profilo di destinazione */
+  colorConversion: 'none' | 'convert';
+  destProfile: 'srgb' | 'p3' | 'adobergb';
+  /** include: colori etichettati col profilo (ICC); none: DeviceRGB senza profilo */
+  profileInclusion: 'include' | 'none';
+  /**
+   * live: trasparenza attiva (come PDF/X-4); blend: appiattisce solo i livelli con metodo di fusione,
+   * che Anteprima calcola nello spazio colore dello schermo; flatten: appiattisce tutto (come PDF/X-1a)
+   */
+  transparency: 'live' | 'blend' | 'flatten';
+  /** risoluzione delle aree rasterizzate dall'appiattimento */
+  flattenPpi: number;
 }
 
 /** Editor in cui gira il plugin: Figma Slides o Figma Design */
@@ -53,6 +70,11 @@ export const DEFAULT_SETTINGS: Settings = {
   googleFonts: true,
   rasterPpi: 150,
   grouping: 'single',
+  colorConversion: 'none',
+  destProfile: 'srgb',
+  profileInclusion: 'include',
+  transparency: 'blend',
+  flattenPpi: 300,
 };
 
 /** In Design i frame hanno dimensioni libere: di base la pagina resta come in Figma */
@@ -79,7 +101,8 @@ export type ToUI =
   | { type: 'stored-fonts'; files: StoredFont[] }
   | { type: 'font-stored'; name: string; ok: boolean; error?: string }
   | { type: 'encode-raster'; id: number; bytes: Uint8Array; settings: Settings }
-  | { type: 'slide-pdf'; order: number; name: string; bytes: Uint8Array; width: number; height: number }
+  /** flatImage: PNG dello sfondo appiattito, da mettere al posto del rettangolo FLAT_MARKER */
+  | { type: 'slide-pdf'; order: number; name: string; bytes: Uint8Array; width: number; height: number; flatImage?: Uint8Array }
   | { type: 'slide-raster'; order: number; name: string; bytes: Uint8Array; mime: string; width: number; height: number }
   | { type: 'progress'; done: number; total: number; label: string }
   | { type: 'export-done'; total: number }

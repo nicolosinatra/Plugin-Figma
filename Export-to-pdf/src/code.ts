@@ -1,5 +1,5 @@
 /// <reference types="@figma/plugin-typings" />
-import { DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, Settings, SlideInfo, StoredFont, ToPlugin, ToUI, UsedFont } from './shared';
+import { DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, FLAT_MARKER, Settings, SlideInfo, StoredFont, ToPlugin, ToUI, UsedFont } from './shared';
 
 const TMP_MARKER = '⧗ pdf-export-tmp';
 const EDITOR: Editor = figma.editorType === 'slides' ? 'slides' : 'design';
@@ -171,7 +171,151 @@ let cancelled = false;
 
 function cleanupTemp() {
   if (EDITOR === 'slides') for (const s of flatSlides()) if (s.name.startsWith(TMP_MARKER)) s.remove();
-  for (const n of figma.currentPage.children) if (n.name.startsWith(TMP_MARKER)) n.remove();
+  for (const p of new Set([figma.currentPage, ...tempPages]))
+    for (const n of p.children) if (n.name.startsWith(TMP_MARKER)) n.remove();
+}
+
+// ---------------------------------------------------------------------------
+// Appiattimento della trasparenza (come l'appiattitore di InDesign per PDF/X-1a):
+// i livelli con trasparenza, fusione, effetti o maschere — e tutto ciò che sta sotto —
+// diventano un'unica immagine di sfondo; i livelli sopra restano vettoriali, testo compreso.
+// ---------------------------------------------------------------------------
+const OPAQUE_BLEND = new Set(['NORMAL', 'PASS_THROUGH']);
+
+/** blendOnly: conta solo i metodi di fusione (gli unici che cambiano tinta in Anteprima) */
+function transparentPaints(paints: readonly Paint[] | PluginAPI['mixed'] | undefined, blendOnly = false): boolean {
+  if (!paints || paints === figma.mixed) return false;
+  return (paints as readonly Paint[]).some((p) => p.visible !== false && (
+    (p.blendMode !== undefined && !OPAQUE_BLEND.has(p.blendMode))
+    || (!blendOnly && (
+      (p.opacity ?? 1) < 0.999
+      || (p.type === 'SOLID' ? false
+        : p.type.startsWith('GRADIENT') ? (p as GradientPaint).gradientStops.some((st) => st.color.a < 0.999)
+          : p.type !== 'IMAGE')))));
+}
+
+function hasTransparency(n: SceneNode, blendOnly: boolean): boolean {
+  if (!n.visible) return false;
+  if ('blendMode' in n && !OPAQUE_BLEND.has(n.blendMode)) return true;
+  if (!blendOnly) {
+    if ('opacity' in n && n.opacity < 0.999) return true;
+    if ('isMask' in n && n.isMask) return true;
+    if ('effects' in n && n.effects.some((e) => e.visible)) return true;
+  }
+  if ('fills' in n) {
+    if (n.fills === figma.mixed && n.type === 'TEXT') {
+      if (n.getStyledTextSegments(['fills']).some((seg) => transparentPaints(seg.fills, blendOnly))) return true;
+    } else if (transparentPaints(n.fills, blendOnly)) return true;
+  }
+  if ('strokes' in n && transparentPaints(n.strokes, blendOnly)) return true;
+  if ('children' in n) return n.children.some((c) => hasTransparency(c, blendOnly));
+  return false;
+}
+
+/** pagine dove possono restare copie temporanee (Design: anche un'altra pagina del file) */
+const tempPages = new Set<PageNode>();
+// lontano dalla griglia delle slide (che parte da 240, 240) ma non troppo: a -100000 la precisione
+// in virgola mobile cambia il rendering
+const OFF_CANVAS = -10000;
+
+/**
+ * Copia temporanea modificabile, nascosta all'utente: non deve comparire e sparire nella barra
+ * laterale. In Slides non è una slide (una slide clonata entra nella griglia) ma un frame fuori
+ * dall'area visibile con lo stesso sfondo e copie dei livelli; un frame nascosto non si può
+ * esportare. In Design va, se c'è, su un'altra pagina del file.
+ */
+async function tempClone(slide: Item): Promise<Item> {
+  let c: Item;
+  if (EDITOR === 'slides') {
+    const f = figma.createFrame();
+    f.name = TMP_MARKER + ' ' + slide.name; // subito: se qualcosa va storto la ripulisce cleanupTemp
+    // la posizione va data prima di aggiungere i livelli: spostando il frame dopo, Figma lo esporta vuoto
+    f.x = OFF_CANVAS;
+    f.y = OFF_CANVAS;
+    f.resize(slide.width, slide.height);
+    f.fills = slide.fills;
+    // niente effetti: le slide hanno un'ombra predefinita che Figma non esporta, ma su un frame sì
+    f.clipsContent = true;
+    // clone() mette la copia accanto all'originale: lo spostamento è immediato, senza ridisegno
+    for (const k of slide.children) {
+      const d = k.clone();
+      f.appendChild(d);
+      d.relativeTransform = k.relativeTransform;
+    }
+    c = f;
+  } else {
+    // prima la pagina, poi la copia: tra clone() e lo spostamento non deve esserci attesa
+    const other = figma.root.children.find((p) => p !== figma.currentPage);
+    let page = figma.currentPage;
+    if (other) {
+      try { await other.loadAsync(); page = other; } catch { /* resta sulla pagina corrente */ }
+    }
+    c = slide.clone() as Item;
+    c.name = TMP_MARKER + ' ' + slide.name;
+    page.appendChild(c); // fuori dalle sezioni, per poterla ritrovare e rimuovere
+    if (c.type === 'INSTANCE') c = (c as InstanceNode).detachInstance() as unknown as Item;
+    tempPages.add(page);
+  }
+  return c;
+}
+
+type Rect = { x: number; y: number; width: number; height: number };
+const boundsOf = (n: SceneNode): Rect | null =>
+  ('absoluteRenderBounds' in n ? (n as any).absoluteRenderBounds as Rect | null : null) ?? n.absoluteBoundingBox ?? null;
+const overlaps = (a: Rect | null, b: Rect | null) =>
+  !a || !b || (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height);
+
+/**
+ * Restituisce il PDF della slide appiattita, o null se non c'è nulla da appiattire.
+ * Sfondo raster e livelli vettoriali stanno nello stesso PDF di Figma: l'immagine diventa il
+ * primo livello di una copia temporanea della slide (Figma esporta sempre lo sfondo pieno
+ * della slide, quindi due PDF sovrapposti si coprirebbero).
+ */
+async function flattenSlide(slide: Item, s: Settings, k: number): Promise<{ pdf: Uint8Array; png: Uint8Array } | null> {
+  const blendOnly = s.transparency === 'blend';
+  const kids = slide.children;
+  const slideTransparent = transparentPaints(slide.fills, blendOnly)
+    // le ombre di una slide non vengono esportate: contano solo quelle dei frame di Design
+    || (!blendOnly && EDITOR === 'design' && 'effects' in slide && slide.effects.some((e) => e.visible));
+  // "regioni atomiche" come in InDesign: va nello sfondo raster un livello trasparente e ogni
+  // livello sotto di esso che lo tocca; tutto il resto resta vettoriale, sopra l'immagine
+  const raster = new Set<number>();
+  const box = kids.map(boundsOf);
+  for (let i = kids.length - 1; i >= 0; i--) {
+    if (!kids[i].visible) continue;
+    if (hasTransparency(kids[i], blendOnly)) { raster.add(i); continue; }
+    for (const j of raster) if (j > i && overlaps(box[i], box[j])) { raster.add(i); break; }
+  }
+  if (!raster.size && !slideTransparent) return null; // resta tutto vettoriale
+
+  const inches = (slide.width * k) / 72;
+  const scale = Math.max(0.05, Math.min(4, (s.flattenPpi * inches) / slide.width));
+  let png: Uint8Array;
+  const back = await tempClone(slide);
+  try {
+    [...back.children].forEach((c, i) => { if (!raster.has(i)) c.remove(); });
+    png = await back.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: scale } });
+  } finally {
+    back.remove();
+  }
+  const front = await tempClone(slide);
+  try {
+    [...front.children].forEach((c, i) => { if (raster.has(i)) c.remove(); });
+    // segnaposto a tinta unita: l'immagine la mette la UI nel PDF al suo posto. Un riempimento
+    // immagine di Figma non va bene: createImage rifiuta oltre 4096 px e, con immagini pesanti,
+    // l'export PDF può partire prima che sia caricata e scrivere una tinta unita al suo posto.
+    const rect = figma.createRectangle();
+    rect.name = 'Sfondo appiattito';
+    front.insertChild(0, rect);
+    if ('layoutMode' in front && front.layoutMode !== 'NONE') rect.layoutPositioning = 'ABSOLUTE';
+    rect.x = 0;
+    rect.y = 0;
+    rect.resize(slide.width, slide.height);
+    rect.fills = [{ type: 'SOLID', color: FLAT_MARKER }];
+    return { pdf: await front.exportAsync({ format: 'PDF' }), png };
+  } finally {
+    front.remove();
+  }
 }
 
 async function runExport(s: Settings) {
@@ -201,6 +345,14 @@ async function runExport(s: Settings) {
       if (!res.bytes) throw new Error(res.error || 'Codifica immagine non riuscita');
       post({ type: 'slide-raster', order: i, name: slide.name, bytes: res.bytes, mime: res.mime || 'image/jpeg', width: slide.width * k, height: slide.height * k });
       continue;
+    }
+
+    if (s.transparency !== 'live') {
+      const flat = await flattenSlide(slide, s, k);
+      if (flat) {
+        post({ type: 'slide-pdf', order: i, name: slide.name, bytes: flat.pdf, width: slide.width * k, height: slide.height * k, flatImage: flat.png });
+        continue;
+      }
     }
 
     // Vettoriale: export nativo di Figma; le immagini vengono ottimizzate dopo, nel PDF

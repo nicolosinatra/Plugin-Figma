@@ -1,10 +1,12 @@
 import { PDFDocument } from 'pdf-lib';
-import { DEFAULT_SETTINGS, Editor, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
+import { DEFAULT_SETTINGS, Editor, FLAT_MARKER, Settings, SlideInfo, ToPlugin, ToUI, UsedFont } from './shared';
 import { zipStore } from './zip';
 import { embedRealFonts, LoadedFont, loadFonts } from './pdf-fonts';
 import { downloadFont, findGoogleFont } from './google-fonts';
 import { encodeRaster } from './imaging';
 import { emptyReport, optimizePdf } from './pdf-optimize';
+import { manageColor } from './pdf-color';
+import { fitPage, patternFillsToShadings, placeFlatImage } from './pdf-compat';
 
 const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 const send = (msg: ToPlugin) => parent.postMessage({ pluginMessage: msg }, '*');
@@ -158,6 +160,11 @@ function render() {
   $('dedupe').checked = s.dedupe;
   $('embedFonts').checked = s.embedFonts;
   $('googleFonts').checked = s.googleFonts;
+  $<HTMLSelectElement>('colorConversion').value = s.colorConversion;
+  $<HTMLSelectElement>('destProfile').value = s.destProfile;
+  $<HTMLSelectElement>('profileInclusion').value = s.profileInclusion;
+  document.querySelectorAll<HTMLInputElement>('input[name=transparency]').forEach((r) => (r.checked = r.value === s.transparency));
+  $('flattenPpi').value = String(s.flattenPpi);
   syncDependent();
 }
 
@@ -183,6 +190,11 @@ function read(): Settings {
     googleFonts: $('googleFonts').checked,
     rasterPpi: num('rasterPpi', 150),
     grouping: (radio('grouping') as Settings['grouping']) ?? 'single',
+    colorConversion: $<HTMLSelectElement>('colorConversion').value as Settings['colorConversion'],
+    destProfile: $<HTMLSelectElement>('destProfile').value as Settings['destProfile'],
+    profileInclusion: $<HTMLSelectElement>('profileInclusion').value as Settings['profileInclusion'],
+    transparency: (radio('transparency') as Settings['transparency']) ?? 'live',
+    flattenPpi: Math.min(1200, num('flattenPpi', 300)),
   };
 }
 
@@ -215,6 +227,23 @@ function syncDependent() {
   $('modeHint').textContent = raster
     ? 'Ogni slide diventa un’unica immagine: file prevedibile, ma testo non selezionabile.'
     : 'Testo e forme restano vettoriali; solo le immagini vengono sottocampionate e compresse.';
+  const convert = s.colorConversion === 'convert';
+  $('destRow').classList.toggle('hidden', !convert);
+  $('includeOpt').textContent = convert ? 'Includi profilo di destinazione' : 'Includi profilo del documento';
+  const dest = $<HTMLSelectElement>('destProfile').selectedOptions[0]?.textContent ?? '';
+  $('colorHint').textContent = (convert
+    ? `Tinte piatte, sfumature e immagini vengono convertite in ${dest} (intento colorimetrico relativo).`
+    : 'I valori RGB restano quelli di Figma.')
+    + (s.profileInclusion === 'include'
+      ? ' Spazio di fusione della trasparenza: lo stesso profilo, così fusioni e trasparenze appaiono uguali in ogni lettore PDF.'
+      : ' Colori senza profilo (DeviceRGB): ogni lettore li interpreta a modo suo.');
+  $('transparencyBlock').classList.toggle('hidden', raster);
+  $('flattenRow').classList.toggle('hidden', s.transparency === 'live');
+  $('transparencyHint').textContent = s.transparency === 'flatten'
+    ? 'Come PDF/X-1a: i livelli con trasparenza, fusione, effetti o maschere, e quelli sotto che toccano, diventano un’immagine. Gli altri restano vettoriali.'
+    : s.transparency === 'blend'
+      ? 'Solo i livelli con un metodo di fusione (Moltiplica, Luce intensa…), e quelli sotto che toccano, diventano un’immagine: Anteprima e Safari calcolano le fusioni nello spazio colore dello schermo e le tinte cambiano. Opacità e ombre restano vettoriali.'
+      : 'Come PDF/X-4: tutto resta vettoriale. Acrobat e la stampa mostrano le fusioni come Figma; in Anteprima e Safari i livelli con metodo di fusione cambiano tinta (es. sfumature che virano al giallo). Per Anteprima usa “Solo fusioni”.';
   $('itemsLabel').textContent = editor === 'slides' ? 'Slide' : 'Frame';
   $('separateLabel').textContent = `Un PDF per ${noun()}`;
   $('groupingHint').textContent = s.grouping === 'separate'
@@ -274,7 +303,7 @@ document.querySelector('main')!.addEventListener('change', onChange);
 // Export
 // ---------------------------------------------------------------------------
 type Part =
-  | { kind: 'pdf'; name: string; bytes: Uint8Array; width: number; height: number }
+  | { kind: 'pdf'; name: string; bytes: Uint8Array; width: number; height: number; flatImage?: Uint8Array }
   | { kind: 'raster'; name: string; bytes: Uint8Array; mime: string; width: number; height: number };
 let parts: Part[] = [];
 
@@ -309,6 +338,8 @@ $('cancel').addEventListener('click', () => send(busy ? { type: 'cancel' } : { t
 
 async function assemble() {
   const s = settings;
+  const flatCount = parts.filter((p) => p.kind === 'pdf' && p.flatImage).length;
+  let flatMissing = 0;
   const out = await PDFDocument.create();
   out.setTitle(docName);
   out.setCreator(editor === 'slides' ? 'Figma Slides' : 'Figma');
@@ -319,9 +350,9 @@ async function assemble() {
       const src = await PDFDocument.load(p.bytes);
       const pages = await out.copyPages(src, src.getPageIndices());
       for (const page of pages) {
-        const sx = p.width / page.getWidth();
-        const sy = p.height / page.getHeight();
-        if (Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3) page.scale(sx, sy);
+        // sfondo appiattito: l'immagine prende il posto del segnaposto, prima di scalare la pagina
+        if (p.flatImage && !(await placeFlatImage(out, page, p.flatImage, FLAT_MARKER))) flatMissing++;
+        fitPage(page, p.width, p.height);
         out.addPage(page);
       }
     } else {
@@ -330,6 +361,9 @@ async function assemble() {
       page.drawImage(img, { x: 0, y: 0, width: p.width, height: p.height });
     }
   }
+
+  // sfumature come "ritaglio + sh": identiche in Anteprima anche sulle pagine scalate
+  if (s.mode === 'vector') patternFillsToShadings(out);
 
   let fontInfo = '';
   if (s.mode === 'vector' && s.embedFonts && googlePending.length) {
@@ -345,6 +379,11 @@ async function assemble() {
     if (fr.replaced) fontInfo = `testo reale: ${[...fr.used.keys()].join(', ')}` + (fr.kept ? ` (${fr.kept} car. restano tracciati)` : '');
     else fontInfo = 'nessun testo abbinato ai font caricati';
   }
+
+  // colore: dopo i font (che riscrivono il testo) e prima della compressione delle immagini
+  setStatus('Gestione colore…');
+  await out.flush(); // le immagini aggiunte da pdf-lib entrano nel documento solo qui
+  const cr = await manageColor(out, { conversion: s.colorConversion, destProfile: s.destProfile, profileInclusion: s.profileInclusion });
 
   const report = emptyReport();
   if (s.mode === 'vector') {
@@ -388,6 +427,11 @@ async function assemble() {
 
   const details: string[] = [];
   if (fontInfo) details.push(fontInfo);
+  const conv = [cr.colors && `${cr.colors} colori`, cr.shadings && `${cr.shadings} sfumature`, cr.images && `${cr.images} immagini`].filter(Boolean);
+  details.push(s.profileInclusion === 'include' ? `profilo ${cr.profile}` : 'senza profilo');
+  if (conv.length) details.push(`convertiti: ${conv.join(', ')}`);
+  if (cr.skipped) details.push(`${cr.skipped} elementi lasciati col profilo d’origine`);
+  if (flatCount) details.push(`${flatCount} pagine appiattite` + (flatMissing ? ` (${flatMissing} senza sfondo: segnaposto non trovato)` : ''));
   if (report.downsampled) details.push(`${report.downsampled} immagini sottocampionate`);
   if (report.recompressed) details.push(`${report.recompressed} ricompresse`);
   if (report.masksRemoved) details.push(`${report.masksRemoved} maschere inutili rimosse`);
@@ -445,7 +489,7 @@ window.onmessage = async (ev: MessageEvent) => {
       }
       break;
     case 'slide-pdf':
-      parts[msg.order] = { kind: 'pdf', name: msg.name, bytes: msg.bytes, width: msg.width, height: msg.height };
+      parts[msg.order] = { kind: 'pdf', name: msg.name, bytes: msg.bytes, width: msg.width, height: msg.height, flatImage: msg.flatImage };
       break;
     case 'slide-raster':
       parts[msg.order] = { kind: 'raster', name: msg.name, bytes: msg.bytes, mime: msg.mime, width: msg.width, height: msg.height };

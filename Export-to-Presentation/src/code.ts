@@ -1,7 +1,7 @@
 /// <reference types="@figma/plugin-typings" />
 import {
   Caps, CAPS, DEFAULT_SETTINGS, DESIGN_DEFAULTS, Editor, El, Fill, Geom, ImageData, Inset, Line, Para, Path, PathCmd, Run,
-  Settings, Shadow, SlideInfo, SlideIR, Stop, ToPlugin, ToUI, Transition, UsedFont, Xf,
+  Settings, Shadow, SlideInfo, SlideIR, Stop, StoredFont, ToPlugin, ToUI, Transition, UsedFont, Xf,
 } from './shared';
 
 const TMP_MARKER = '⧗ pptx-export-tmp';
@@ -113,6 +113,31 @@ function usedFonts(): UsedFont[] {
     }
   }
   return [...map.values()].sort((a, b) => a.family.localeCompare(b.family) || a.style.localeCompare(b.style));
+}
+
+// File dei font caricati dall'utente (ricordati fra una sessione e l'altra)
+const FONT_INDEX = 'fonts-index';
+
+async function storedFonts(): Promise<StoredFont[]> {
+  const names = ((await figma.clientStorage.getAsync(FONT_INDEX)) as string[] | undefined) ?? [];
+  const out: StoredFont[] = [];
+  for (const name of names) {
+    const bytes = (await figma.clientStorage.getAsync('font:' + name)) as Uint8Array | undefined;
+    if (bytes) out.push({ name, bytes });
+  }
+  return out;
+}
+
+async function storeFont(name: string, bytes: Uint8Array) {
+  const names = ((await figma.clientStorage.getAsync(FONT_INDEX)) as string[] | undefined) ?? [];
+  await figma.clientStorage.setAsync('font:' + name, bytes);
+  if (!names.includes(name)) await figma.clientStorage.setAsync(FONT_INDEX, [...names, name]);
+}
+
+async function removeFont(name: string) {
+  const names = ((await figma.clientStorage.getAsync(FONT_INDEX)) as string[] | undefined) ?? [];
+  await figma.clientStorage.deleteAsync('font:' + name);
+  await figma.clientStorage.setAsync(FONT_INDEX, names.filter((n) => n !== name));
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,6 +1089,17 @@ async function runExport(s: Settings) {
 
 figma.ui.onmessage = async (msg: ToPlugin) => {
   switch (msg.type) {
+    case 'store-font':
+      try {
+        await storeFont(msg.name, msg.bytes);
+        post({ type: 'font-stored', name: msg.name, ok: true });
+      } catch (e) {
+        post({ type: 'font-stored', name: msg.name, ok: false, error: String(e) });
+      }
+      break;
+    case 'remove-font':
+      await removeFont(msg.name).catch(() => undefined);
+      break;
     case 'save-settings':
       await figma.clientStorage.setAsync(STORAGE_KEY, msg.settings);
       break;
@@ -1089,6 +1125,7 @@ figma.ui.onmessage = async (msg: ToPlugin) => {
   cleanupTemp();
   const saved = (await figma.clientStorage.getAsync(STORAGE_KEY)) as Partial<Settings> | undefined;
   post({ type: 'init', slides: slideInfos(), settings: { ...DEFAULTS, ...saved }, docName: figma.root.name, editor: EDITOR });
+  post({ type: 'stored-fonts', files: await storedFonts().catch(() => []) });
   post({ type: 'fonts-used', fonts: (() => { try { return usedFonts(); } catch { return []; } })() });
 })();
 

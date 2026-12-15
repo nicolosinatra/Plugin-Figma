@@ -11,7 +11,12 @@ export interface BuildOptions {
   widthPt: number;
   heightPt: number;
   settings: Pick<Settings, 'fontMap' | 'weightsAsFamily' | 'target' | 'slideNumbers'>;
+  /** Font incorporati (PowerPoint): una famiglia per nome, con i suoi stili */
+  fonts?: EmbeddedFamily[];
+  /** "famiglia|stile" dei font incorporati: i pesi intermedi usano il proprio nome */
+  namedWeights?: Set<string>;
 }
+export interface EmbeddedFamily { typeface: string; panose: string; slots: Partial<Record<'regular' | 'bold' | 'italic' | 'boldItalic', Uint8Array>> }
 
 const capsOf = (o: BuildOptions): Caps => CAPS[o.settings.target] ?? CAPS.powerpoint;
 
@@ -37,7 +42,7 @@ const WEIGHTS: [RegExp, number][] = [
   [/extra ?bold|ultra ?bold/, 800], [/black|heavy/, 900], [/medium/, 500], [/bold/, 700],
 ];
 
-export function fontFace(family: string, style: string, s: BuildOptions['settings']) {
+export function fontFace(family: string, style: string, s: BuildOptions['settings'], named?: Set<string>) {
   const mapped = s.fontMap[family]?.trim();
   const fam = mapped || family;
   const italic = /italic|oblique/i.test(style);
@@ -45,7 +50,8 @@ export function fontFace(family: string, style: string, s: BuildOptions['setting
   const w = weightName.toLowerCase();
   if (!w || /^(regular|normal|book|roman|plain)$/.test(w)) return { face: fam, b: false, i: italic };
   if (w === 'bold') return { face: fam, b: true, i: italic };
-  if (s.weightsAsFamily && !mapped) return { face: `${fam} ${weightName}`, b: false, i: italic };
+  // il font incorporato ha il nome del peso (es. "Inter Medium"): il peso esatto anche senza il font installato
+  if ((s.weightsAsFamily || named?.has(`${family}|${style}`)) && !mapped) return { face: `${fam} ${weightName}`, b: false, i: italic };
   const n = WEIGHTS.find(([re]) => re.test(w))?.[1] ?? 400;
   return { face: fam, b: n >= 600, i: italic };
 }
@@ -200,7 +206,7 @@ class SlideWriter {
 
   // --- testo ---
   rPr(r: Run, tag = 'a:rPr') {
-    const f = fontFace(r.family, r.style, this.o.settings);
+    const f = fontFace(r.family, r.style, this.o.settings, this.o.namedWeights);
     const sz = clamp(R(r.size * this.ir.scale * 100), 100, 400000);
     let a = ` sz="${sz}" b="${f.b ? 1 : 0}" i="${f.i ? 1 : 0}"`;
     if (r.u) a += ' u="sng"';
@@ -401,12 +407,32 @@ export function buildPptx(slides: SlideIR[], media: Map<string, Media>, o: Build
   const cy = clamp(R(o.heightPt * EMU), 914400, 51206400);
   const N = slides.length;
 
+  // font incorporati: ppt/fonts/fontN.fntdata, elencati in presentation.xml
+  const fonts = o.fonts ?? [];
+  const fontFiles: { name: string; bytes: Uint8Array }[] = [];
+  const fontRels: { id: string; type: string; target: string }[] = [];
+  let fontList = '';
+  for (const fam of fonts) {
+    let slotsXml = '';
+    for (const slot of ['regular', 'bold', 'italic', 'boldItalic'] as const) {
+      const data = fam.slots[slot];
+      if (!data) continue;
+      const k = fontFiles.length + 1;
+      const id = `rId${N + 5 + k}`;
+      fontFiles.push({ name: `ppt/fonts/font${k}.fntdata`, bytes: data });
+      fontRels.push({ id, type: `${REL}/font`, target: `fonts/font${k}.fntdata` });
+      slotsXml += `<p:${slot} r:id="${id}"/>`;
+    }
+    if (slotsXml) fontList += `<p:embeddedFont><p:font typeface="${esc(fam.typeface)}" panose="${fam.panose}" pitchFamily="2" charset="0"/>${slotsXml}</p:embeddedFont>`;
+  }
+
   const ct = [
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
     '<Default Extension="xml" ContentType="application/xml"/>',
     '<Default Extension="png" ContentType="image/png"/>',
     '<Default Extension="jpeg" ContentType="image/jpeg"/>',
     '<Default Extension="gif" ContentType="image/gif"/>',
+    ...(fonts.length ? ['<Default Extension="fntdata" ContentType="application/x-fontdata"/>'] : []),
     '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>',
     '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
     '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
@@ -431,7 +457,7 @@ export function buildPptx(slides: SlideIR[], media: Map<string, Media>, o: Build
   add('docProps/app.xml', `${XML}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>Export to Presentation</Application><PresentationFormat>Personalizzato</PresentationFormat><Slides>${N}</Slides><HiddenSlides>${slides.filter((s) => s.hidden).length}</HiddenSlides></Properties>`);
 
   const sldIds = slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`).join('');
-  add('ppt/presentation.xml', `${XML}<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${sldIds}</p:sldIdLst><p:sldSz cx="${cx}" cy="${cy}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`);
+  add('ppt/presentation.xml', `${XML}<p:presentation ${NS}${fontList ? ' embedTrueTypeFonts="1"' : ' saveSubsetFonts="1"'}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${sldIds}</p:sldIdLst><p:sldSz cx="${cx}" cy="${cy}"/><p:notesSz cx="6858000" cy="9144000"/>${fontList ? `<p:embeddedFontLst>${fontList}</p:embeddedFontLst>` : ''}</p:presentation>`);
   add('ppt/_rels/presentation.xml.rels', relsXml([
     { id: 'rId1', type: `${REL}/slideMaster`, target: 'slideMasters/slideMaster1.xml' },
     ...slides.map((_, i) => ({ id: `rId${i + 2}`, type: `${REL}/slide`, target: `slides/slide${i + 1}.xml` })),
@@ -439,6 +465,7 @@ export function buildPptx(slides: SlideIR[], media: Map<string, Media>, o: Build
     { id: `rId${N + 3}`, type: `${REL}/viewProps`, target: 'viewProps.xml' },
     { id: `rId${N + 4}`, type: `${REL}/theme`, target: 'theme/theme1.xml' },
     { id: `rId${N + 5}`, type: `${REL}/tableStyles`, target: 'tableStyles.xml' },
+    ...fontRels,
   ]));
   add('ppt/presProps.xml', `${XML}<p:presentationPr ${NS}/>`);
   add('ppt/viewProps.xml', `${XML}<p:viewPr ${NS}><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`);
@@ -458,5 +485,5 @@ export function buildPptx(slides: SlideIR[], media: Map<string, Media>, o: Build
     add(`ppt/slides/_rels/slide${i + 1}.xml.rels`, w.relsXml());
   });
 
-  return [...files, ...mediaFiles];
+  return [...files, ...mediaFiles, ...fontFiles];
 }

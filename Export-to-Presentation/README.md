@@ -22,7 +22,7 @@ Le opzioni prendono spunto da *Pitchdeck Presentation Studio* (Hypermatic) oltre
 | Contenuto | **Modificabile** (oggetti nativi) · **Ibrido** (grafica in immagine, testo modificabile sopra) · **Immagine** (una per slide) |
 | Transizioni | Le transizioni di Figma Slides diventano transizioni native; Smart Animate diventa **Morph** in PowerPoint (dissolvenza altrove). Non per Canva |
 | Numeri slide | Campo numero di slide nativo, in basso a sinistra, al centro o a destra: si aggiorna se le slide vengono riordinate |
-| Font | Elenco dei font usati, con la possibilità di sostituire una famiglia (es. *Neue Regrade* → *Arial*) |
+| Font | **Incorporati** nel file per PowerPoint, **allegati** in uno .zip per Keynote e Canva; elenco dei font usati, con la possibilità di sostituire una famiglia (es. *Neue Regrade* → *Arial*) |
 | Immagini | Sottocampionamento bicubico/medio a *X* ppi oltre *Y* ppi, compressione JPEG/PNG, qualità |
 
 ## Per quale app
@@ -38,7 +38,8 @@ Le opzioni prendono spunto da *Pitchdeck Presentation Studio* (Hypermatic) oltre
 | Tracciati (vettori, poligoni, booleane) | sì | sì | sì | immagine |
 | Immagini in forme arrotondate o ellissi | sì | sì | sì | immagine |
 | Tratteggi | personalizzati | il predefinito più vicino | il predefinito più vicino | il predefinito più vicino |
-| Pesi intermedi dei font | Normale/Grassetto | con il loro nome (*Inter Medium*) | Normale/Grassetto | Normale/Grassetto |
+| Font | incorporati nel file | allegati (.zip da installare) | solo Google Fonts | allegati (.zip da caricare) |
+| Pesi intermedi dei font | esatti, se il font è incorporato; altrimenti Normale/Grassetto | con il loro nome (*Inter Medium*) | Normale/Grassetto | Normale/Grassetto, o con il loro nome se allegati |
 | Transizioni | sì, Morph compreso | sì | sì | no |
 
 "Immagine" vuol dire che quell'elemento diventa un'immagine trasparente con lo stesso aspetto, nella stessa
@@ -90,25 +91,44 @@ Al termine il plugin riassume quanti elementi sono diventati immagine e perché.
 
 ## Font
 
-I font **non vengono incorporati**. Keynote, Google Slides e Canva ignorano i font incorporati in un .pptx: Keynote usa
-quelli installati sul Mac, Google Slides solo quelli di Google Fonts, Canva quelli della sua libreria. Solo PowerPoint
-li legge, ma servirebbero i file dei font, che Figma non mette a disposizione dei plugin, e molte licenze non lo
-permettono. Il testo quindi resta testo vero, con il nome del font di Figma, e l'app lo mostra con quel font se ce
-l'ha. Per questo il plugin:
+Un plugin non può leggere i font installati sul computer: come in *Export to PDF*, i file dei font si caricano nel
+pannello (trascinandoli o con *sfoglia*: .ttf, .otf, .ttc, .woff, .woff2, anche variable) e vengono ricordati; quelli
+gratuiti di **Google Fonts** vengono scaricati da soli dal repository pubblico github.com/google/fonts. L'elenco dei
+font usati mostra per ogni famiglia se il file c'è (✓) o quale stile manca.
+
+Cosa ne fa il plugin dipende dall'app, perché solo PowerPoint legge i font incorporati in un .pptx:
+
+- **PowerPoint** — *Incorpora i font nel file*: la presentazione contiene i font usati e PowerPoint li mostra anche
+  dove non sono installati, su Windows e su Mac (dalla versione 16.17). Per ogni stile usato il plugin crea un font
+  statico con il nome che compare nelle caselle di testo e lo incorpora nel formato che PowerPoint legge (EOT
+  non compresso, come fanno PowerPoint e LibreOffice). I **pesi intermedi** (Light, Medium, Semi Bold…) diventano
+  famiglie a sé (*Inter Medium*), così il peso è esatto anche con i font variable, di cui si crea un'istanza statica
+  per ogni peso. I font vengono incorporati interi, non solo i caratteri usati, così il testo si può correggere.
+  Verificato con PowerPoint per Mac: font statici, variable, .woff2 e .otf con contorni CFF.
+- **Keynote** e **Canva** — *Allega i font*: non leggono i font incorporati, quindi il plugin scarica uno **.zip** con la
+  presentazione e una cartella *Font da installare*, con un file per ogni stile, già con il nome che la presentazione
+  si aspetta. Per Keynote vanno installati sul Mac (doppio clic › Installa) prima di aprire il file; per Canva vanno
+  caricati nel Brand Kit (Canva Pro) prima di importare la presentazione. Con Keynote e Canva questo passaggio non è
+  stato verificato.
+- **Google Slides** usa solo i font del suo catalogo (Google Fonts) e ignora quelli incorporati: gli altri diventano
+  Arial. Conviene sostituire le famiglie che non sono su Google Fonts (es. con *Inter*).
+
+Un font la cui licenza vieta l'incorporamento (OS/2 *fsType* = 2) non viene incorporato né allegato. Allegare un font
+vuol dire darne una copia a chi riceve lo .zip: farlo solo con font che la licenza permette di condividere (i font di
+Google Fonts sì). Gli stili senza file restano come prima: il testo ha il nome del font di Figma e l'app lo mostra
+se ce l'ha.
+
+Inoltre il plugin:
 
 - scrive per ogni testo la famiglia di Figma; i pesi Regular e Bold diventano Normale/Grassetto;
-- i pesi intermedi (Light, Medium, Semi Bold…) diventano di base Normale o Grassetto della stessa famiglia,
-  così il testo resta sempre nel font giusto. Con l'opzione *Pesi intermedi con il loro nome* il font
-  diventa invece *Famiglia Peso* (es. *Helvetica Neue Medium*): è il modo in cui PowerPoint e Keynote
-  vedono i **font statici** installati, ma non funziona con i font variable (es. Inter scaricato come variable),
-  che hanno un'unica famiglia;
+- senza file del font, i pesi intermedi diventano Normale o Grassetto della stessa famiglia, così il testo resta
+  nel font giusto. Con l'opzione *Pesi intermedi con il loro nome* il font diventa invece *Famiglia Peso*
+  (es. *Helvetica Neue Medium*): è il modo in cui PowerPoint e Keynote vedono i **font statici** installati, ma non
+  funziona con i font variable installati, che hanno un'unica famiglia;
 - permette di sostituire una famiglia con un'altra (es. per chi non ha il font aziendale);
 - imposta la famiglia più usata come font del tema;
 - per Keynote attiva di default i pesi con il loro nome, che Keynote riconosce; per Google Slides e Canva usa
   famiglia + grassetto, gli unici che il loro import capisce.
-
-Per Google Slides conviene sostituire le famiglie che non sono su Google Fonts (es. con *Inter*): altrimenti diventano
-Arial.
 
 L'opzione *Allarga di poco le caselle di testo* (attiva di default) aggiunge circa il 4% alla larghezza delle caselle
 di testo a larghezza fissa, dal lato opposto all'allineamento: se il font viene reso un filo più largo che in Figma,
@@ -145,7 +165,9 @@ L'interfaccia segue lo stile di [nsinatra.com](https://nsinatra.com) e si adatta
 2. L'interfaccia (`ui.ts`) riceve il modello e i byte delle immagini, le sottocampiona in base ai **ppi effettivi**
    (dimensione in pixel / dimensione a cui l'immagine compare nella slide) e le comprime con il `<canvas>`.
 3. `pptx.ts` scrive il pacchetto Office Open XML (presentazione, master, layout vuoto, tema e slide in DrawingML)
-   e `zip.ts` lo comprime. Il file viene scaricato come `Nome documento.pptx`.
+   e `zip.ts` lo comprime. Il file viene scaricato come `Nome documento.pptx` (o `.zip`, con i font allegati).
+4. `fontfile.ts` prepara i font: legge i file con fontkit, crea per ogni stile un font statico (contorni interpolati
+   per i variable, nomi e stile riscritti) e lo racchiude in EOT per PowerPoint.
 
 Il risultato è stato verificato aprendolo in Microsoft PowerPoint per Mac (nessuna richiesta di riparazione), per
 tutte e quattro le destinazioni. Le differenze tra Keynote, Google Slides e Canva seguono quanto documentato dai loro
@@ -158,6 +180,7 @@ npm install
 npm run build      # oppure: npm run watch
 npm test           # genera sample.pptx con tutti i tipi di elemento
 npm test -- prova.pptx keynote   # stesso file, ottimizzato per keynote, gslides o canva
+npm run test:fonts -- font.pptx cartella Font.ttf Altro.otf   # una slide per stile, con i font incorporati
 ```
 
 In Figma desktop: apri un file Slides o Design → *Plugins → Development → Import plugin from manifest…* → scegli `manifest.json` di questa cartella.

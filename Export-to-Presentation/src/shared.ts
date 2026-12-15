@@ -76,6 +76,13 @@ export interface Settings {
   widenText: boolean;
   /** Sostituzioni di famiglia: "Neue Regrade" -> "Arial" */
   fontMap: Record<string, string>;
+  /**
+   * Font dei file caricati: incorporati nel .pptx (PowerPoint) o allegati in uno .zip da installare
+   * (Keynote e Canva, che non leggono i font incorporati). Google Slides usa solo i suoi.
+   */
+  embedFonts: boolean;
+  /** Scarica da Google Fonts (github.com/google/fonts) i font usati che non sono stati caricati */
+  googleFonts: boolean;
 
   // --- Immagini ---
   downsample: Downsample;
@@ -102,6 +109,8 @@ export const DEFAULT_SETTINGS: Settings = {
   weightsAsFamily: false,
   widenText: true,
   fontMap: {},
+  embedFonts: true,
+  googleFonts: true,
   downsample: 'bicubic',
   targetPpi: 150,
   thresholdPpi: 225,
@@ -113,6 +122,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export const DESIGN_DEFAULTS: Partial<Settings> = {};
 
 export interface UsedFont { family: string; style: string; chars: number }
+export interface StoredFont { name: string; bytes: Uint8Array }
 
 /** Una slide (Slides) o un frame di primo livello della pagina (Design) */
 export interface SlideInfo {
@@ -241,6 +251,8 @@ export type ToUI =
   | { type: 'init'; slides: SlideInfo[]; settings: Settings; docName: string; editor: Editor }
   | { type: 'slides'; slides: SlideInfo[] }
   | { type: 'fonts-used'; fonts: UsedFont[] }
+  | { type: 'stored-fonts'; files: StoredFont[] }
+  | { type: 'font-stored'; name: string; ok: boolean; error?: string }
   | { type: 'slide'; order: number; slide: SlideIR }
   | { type: 'image'; image: ImageData }
   | { type: 'progress'; done: number; total: number; label: string }
@@ -252,4 +264,6 @@ export type ToPlugin =
   | { type: 'export'; settings: Settings }
   | { type: 'cancel' }
   | { type: 'save-settings'; settings: Settings }
+  | { type: 'store-font'; name: string; bytes: Uint8Array }
+  | { type: 'remove-font'; name: string }
   | { type: 'close' };

@@ -131,6 +131,13 @@
   #fontList .fam { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   #fontList .fam .name { flex: none; }
   #fontList input[type=text] { flex: 0 0 120px; font-size: 12px; padding: 2px 0; }
+  #fontList button { padding: 0 6px; font-weight: 400; border: 0; background: none; color: var(--fg2); cursor: pointer; }
+  #fontList button:hover { color: var(--fg); }
+  .drop { display: block; border: 1px dotted var(--line); padding: 14px 10px; text-align: center; color: var(--fg2); cursor: pointer; transition: background .2s ease; }
+  .drop:hover { background: var(--soft); }
+  .drop.over { border-style: solid; border-color: var(--focus); color: var(--fg); background: rgba(136, 199, 255, .18); }
+  .drop u { text-underline-offset: 2px; }
+  .drop input { display: none; }
   #fontList li.mapped .name { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--fg2); }
 </style>
 </head>
@@ -212,7 +219,13 @@
     <h2>Testo e font</h2>
     <label class="check"><input type="checkbox" id="weightsAsFamily" /><span>Pesi intermedi con il loro nome (es. <i>Helvetica Neue Medium</i>) invece di Normale/Grassetto — solo per font statici installati, non per i font variable</span></label>
     <label class="check"><input type="checkbox" id="widenText" /><span>Allarga di poco le caselle di testo, perché le righe non vadano a capo in modo diverso da Figma</span></label>
+    <label class="check" id="embedRow"><input type="checkbox" id="embedFonts" /><span id="embedLabel"></span></label>
+    <label class="check" id="googleRow"><input type="checkbox" id="googleFonts" /><span>Scarica automaticamente da Google Fonts i font mancanti</span></label>
     <ul id="fontList"></ul>
+    <label id="drop" class="drop">
+      <input type="file" id="fontFiles" multiple accept=".otf,.ttf,.ttc,.woff,.woff2" />
+      <span>Trascina qui i file dei font (.otf, .ttf) o <u>sfoglia</u></span>
+    </label>
     <p class="hint" id="fontHint"></p>
   </div>
 

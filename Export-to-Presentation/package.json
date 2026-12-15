@@ -6,7 +6,8 @@
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc",
-    "test": "esbuild test/make-sample.ts --bundle --platform=node --format=esm --outfile=test/tmp/make-sample.mjs --log-level=warning && node test/tmp/make-sample.mjs"
+    "test": "esbuild test/make-sample.ts --bundle --platform=node --format=esm --outfile=test/tmp/make-sample.mjs --log-level=warning && node test/tmp/make-sample.mjs",
+    "test:fonts": "esbuild test/font-test.ts --bundle --platform=node --format=esm --outfile=test/tmp/font-test.mjs --log-level=warning && node test/tmp/font-test.mjs"
   },
   "devDependencies": {
     "@figma/plugin-typings": "^1.143.0",
@@ -14,5 +15,8 @@
     "typescript": "^7.0.2"
   },
   "private": "true",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1"
+  }
 }

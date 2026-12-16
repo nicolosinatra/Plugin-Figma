@@ -90,6 +90,13 @@
   .seg label:hover { background: var(--soft); }
   .seg input { display: none; }
   .seg label:has(input:checked) { background: var(--btn); color: var(--btn-fg); font-weight: 600; }
+  /* più opzioni su due colonne: un'unica griglia con i filetti in comune */
+  .seg.grid { display: grid; grid-template-columns: 1fr 1fr; }
+  .seg.grid label + label { border-left: 0; }
+  .seg.grid label:nth-child(2n) { border-left: 1px solid var(--line); }
+  .seg.grid label:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .row.top { align-items: flex-start; }
+  .row.top > label:first-child { padding-top: 6px; }
   .box { padding: 0; }
   .hint { color: var(--fg2); font-size: 12px; line-height: 1.3; margin: 4px 0 0; }
   .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; cursor: pointer; }
@@ -143,16 +150,11 @@
 </head>
 <body>
 <main>
-  <div class="row">
+  <div class="row top">
     <label>Esporta per</label>
-    <div class="seg" id="targetSeg">
+    <div class="seg grid" id="targetSeg">
       <label><input type="radio" name="target" value="powerpoint" />PowerPoint</label>
       <label><input type="radio" name="target" value="keynote" />Keynote</label>
-    </div>
-  </div>
-  <div class="row">
-    <label></label>
-    <div class="seg">
       <label><input type="radio" name="target" value="gslides" />Google Slides</label>
       <label><input type="radio" name="target" value="canva" />Canva</label>
     </div>

@@ -85,7 +85,12 @@ contiene: utile per loghi complessi, illustrazioni o testi decorativi che devono
 Ciò che nessuna delle app sa disegnare diventa un'**immagine trasparente** alla risoluzione scelta,
 nella stessa posizione: sfocature dei livelli, maschere, sfumature angolari, riempimenti a mosaico,
 filtri delle immagini, testo su tracciato, video, elementi interattivi. Lo stesso vale per i frame che ritagliano
-il contenuto, quando ciò che sborda non è un semplice rettangolo o un'immagine (che vengono ritagliati in modo nativo).
+il contenuto, quando ciò che sborda non è un semplice rettangolo (che viene ritagliato in modo nativo).
+
+Un frame che **taglia un'immagine** (un livello con immagine che esce dai suoi bordi, oppure il suo riempimento
+immagine quando l'immagine non ci sta tutta, con *Riempi* o *Ritaglia*) diventa un'immagine già ritagliata, com'è in
+Figma, con il **contorno del frame** sopra. I testi del frame su cui non si sovrappone nient'altro e che nessun frame
+taglia restano caselle di testo modificabili, sopra l'immagine.
 Al termine il plugin riassume quanti elementi sono diventati immagine e perché.
 
 

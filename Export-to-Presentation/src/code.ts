@@ -694,6 +694,9 @@ async function convNode(n: SceneNode, parentOp: number, ctx: Ctx): Promise<El[]>
       // in Figma l'opacità di un gruppo vale per l'insieme: se i livelli si sovrappongono, passarla
       // a ciascuno cambierebbe l'aspetto (si vedrebbero attraverso), quindi diventa un'immagine
       if ('opacity' in n && n.opacity < 0.999 && overlapsInside(n as SceneNode & ChildrenMixin)) return rasterEl(n, parentOp, ctx, 'gruppi semitrasparenti con livelli sovrapposti');
+      // immagini tagliate dal frame (livelli che sbordano o riempimento immagine ritagliato):
+      // il frame diventa un'immagine già ritagliata, con il suo contorno; i testi restano modificabili
+      if (n.type !== 'GROUP' && n.type !== 'SECTION' && await clipsImage(n as FrameNode, ctx)) return clippedRaster(n as FrameNode, op, parentOp, ctx);
       const out: El[] = [];
       if (n.type !== 'GROUP' && n.type !== 'SECTION') {
         // contenitore: un gruppo che ha opacità propria la passa ai figli
@@ -739,6 +742,148 @@ async function convNode(n: SceneNode, parentOp: number, ctx: Ctx): Promise<El[]>
     console.warn('Conversione non riuscita', n.name, e);
   }
   return rasterEl(n, parentOp, ctx, 'altri elementi');
+}
+
+// ---------------------------------------------------------------------------
+// Immagini tagliate da un frame
+// ---------------------------------------------------------------------------
+const hasImageFill = (n: SceneNode) => 'fills' in n && visiblePaints((n as GeometryMixin).fills).some((p) => p.type === 'IMAGE');
+
+/** Il nodo si vede, cioè è visibile lui e ogni contenitore fino a root? */
+function shownIn(n: BaseNode, root: SceneNode) {
+  for (let p: BaseNode | null = n; p && p !== root; p = p.parent) if ('visible' in p && !(p as SceneNode).visible) return false;
+  return true;
+}
+
+/** Il riempimento immagine non sta tutto nel frame (Riempi con proporzioni diverse, o Ritaglia)? */
+async function imageFillCropped(n: FrameNode) {
+  for (const p of visiblePaints(n.fills)) {
+    if (p.type !== 'IMAGE' || !p.imageHash) continue;
+    if (p.scaleMode === 'FILL') {
+      const { width: iw, height: ih } = await imageSize(p.imageHash);
+      if (Math.abs(iw / ih - n.width / Math.max(n.height, 1e-3)) > 1e-3) return true;
+    } else if (p.scaleMode === 'CROP' && p.imageTransform) {
+      const [[sa, sc, tx], [sb, sd, ty]] = p.imageTransform;
+      if (Math.abs(sb) > 1e-6 || Math.abs(sc) > 1e-6 || tx > 1e-4 || ty > 1e-4 || tx + sa < 1 - 1e-4 || ty + sd < 1 - 1e-4) return true;
+    }
+  }
+  return false;
+}
+
+/** Il frame taglia un'immagine: un livello con immagine che esce dai bordi, o il suo riempimento immagine ritagliato */
+async function clipsImage(n: FrameNode, ctx: Ctx): Promise<boolean> {
+  if (await imageFillCropped(n)) return true;
+  if (!n.clipsContent) return false;
+  const T = mulT(ctx.inv, n.absoluteTransform);
+  const box = { x: T[0][2], y: T[1][2], w: n.width, h: n.height };
+  const rotated = Math.abs(T[0][1]) > 1e-6 || Math.abs(T[1][0]) > 1e-6;
+  const fb = boundsOf(n);
+  for (const d of n.findAll((x) => hasImageFill(x))) {
+    if (!shownIn(d, n)) continue;
+    const rb = renderBox(d, ctx);
+    if (!rb) continue;
+    const out = rotated
+      ? !!fb && (() => { const b = boundsOf(d)!; return b.x < fb.x - 0.5 || b.y < fb.y - 0.5 || b.x + b.width > fb.x + fb.width + 0.5 || b.y + b.height > fb.y + fb.height + 0.5; })()
+      : rb.x < box.x - 0.5 || rb.y < box.y - 0.5 || rb.x + rb.w > box.x + box.w + 0.5 || rb.y + rb.h > box.y + box.h + 0.5;
+    if (out) return true;
+  }
+  return false;
+}
+
+/**
+ * Il frame diventa un'immagine com'è in Figma: contenuto ritagliato e contorno del frame sopra.
+ * I testi su cui non si sovrappone nient'altro e che il frame non taglia restano caselle di testo,
+ * sopra l'immagine (nella copia da esportare diventano trasparenti).
+ */
+async function clippedRaster(n: FrameNode, op: number, parentOp: number, ctx: Ctx): Promise<El[]> {
+  // livelli in ordine di disegno (prima il contenitore, poi i figli dal basso verso l'alto)
+  const order: SceneNode[] = [];
+  const walk = (x: SceneNode) => {
+    if (!x.visible) return;
+    order.push(x);
+    if ('children' in x && x.type !== 'BOOLEAN_OPERATION') for (const c of (x as ChildrenMixin).children as readonly SceneNode[]) walk(c);
+  };
+  for (const c of n.children) walk(c);
+  const opacityIn = (x: SceneNode) => {
+    let o = op;
+    for (let p: BaseNode | null = x; p && p !== n; p = p.parent) if ('opacity' in p) o *= (p as SceneNode & { opacity: number }).opacity;
+    return o;
+  };
+  const inside = (b: Rect, c: Rect) => b.x >= c.x - 0.5 && b.y >= c.y - 0.5 && b.x + b.width <= c.x + c.width + 0.5 && b.y + b.height <= c.y + c.height + 0.5;
+  const native: { node: TextNode; els: El[] }[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const t = order[i];
+    if (t.type !== 'TEXT') continue;
+    const tb = boundsOf(t);
+    if (!tb) continue;
+    // nessun livello disegnato sopra che lo tocchi
+    const covered = order.slice(i + 1).some((o) => {
+      const ob = boundsOf(o);
+      return !!ob && rectsOverlap(tb, ob) && (('fills' in o && visiblePaints((o as GeometryMixin).fills).length > 0) || ('strokes' in o && visiblePaints((o as MinimalStrokesMixin).strokes).length > 0) || o.type === 'TEXT');
+    });
+    if (covered) continue;
+    // non tagliato da nessun frame che maschera il contenuto
+    let cut = false;
+    for (let p: BaseNode | null = t.parent; p; p = p.parent) {
+      if ('clipsContent' in p && (p as FrameNode).clipsContent) {
+        const pb = boundsOf(p as SceneNode);
+        if (pb && !inside(tb, pb)) cut = true;
+      }
+      if (p === n) break;
+    }
+    if (cut) continue;
+    const r = await textEls(t, opacityIn(t), ctx).catch(() => 'raster' as const);
+    if (r !== 'raster') native.push({ node: t, els: r });
+  }
+
+  const b = boundsOf(n);
+  if (!b || b.width <= 0 || b.height <= 0) return [];
+  const { node: copy, dispose } = await tempNode(n);
+  let ref: string;
+  try {
+    if (native.length) {
+      const origTexts = n.findAll((x) => x.type === 'TEXT');
+      const copyTexts = (copy as FrameNode).findAll((x) => x.type === "TEXT");
+      const hide = new Set(native.map((t) => t.node));
+      origTexts.forEach((t, i) => { if (hide.has(t as TextNode) && copyTexts[i]) (copyTexts[i] as TextNode).opacity = 0; });
+    }
+    ref = await exportFull(copy, ctx, b.width);
+  } finally {
+    dispose();
+  }
+  note(ctx, 'immagini ritagliate da un frame');
+  const [x, y] = applyT(ctx.inv, b.x, b.y);
+  const pic: El = { t: 'pic', name: n.name, xf: { x, y, w: b.width, h: b.height, rot: 0, flipH: false }, ref, alpha: parentOp };
+  return group(n.name, [pic, ...native.flatMap((t) => t.els)]);
+}
+
+/**
+ * Copia nascosta di un livello, da esportare e poi rimuovere: in un frame fuori dall'area visibile
+ * (Slides) o su un'altra pagina del file (Design), con la stessa rotazione dell'originale.
+ */
+async function tempNode(n: SceneNode): Promise<{ node: SceneNode; dispose: () => void }> {
+  let page = figma.currentPage;
+  if (EDITOR === 'design') {
+    const other = figma.root.children.find((p) => p !== figma.currentPage);
+    if (other) {
+      try { await other.loadAsync(); page = other; } catch { /* resta sulla pagina corrente */ }
+    }
+  }
+  const holder = figma.createFrame();
+  holder.name = TMP_MARKER + ' ' + n.name;
+  page.appendChild(holder);
+  tempPages.add(page);
+  // la posizione prima di aggiungere il livello (spostando il frame dopo, Figma lo esporta vuoto)
+  holder.x = OFF_CANVAS;
+  holder.y = OFF_CANVAS;
+  holder.fills = [];
+  holder.clipsContent = false;
+  const c = n.clone();
+  holder.appendChild(c);
+  const A = n.absoluteTransform;
+  c.relativeTransform = [[A[0][0], A[0][1], 0], [A[1][0], A[1][1], 0]];
+  // si esporta la copia; il contenitore la tiene fuori dalla vista e viene rimosso con lei
+  return { node: c, dispose: () => { if (!holder.removed) holder.remove(); } };
 }
 
 /** Nel contenitore ci sono livelli visibili (o il suo riempimento) che si sovrappongono? */

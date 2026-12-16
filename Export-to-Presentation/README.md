@@ -1,6 +1,6 @@
 # Export to Presentation
 
-Tool per l'esportazione di presentazioni da Figma a PowerPoint e Keynote, con testo e forme modificabili
+Tool per l'esportazione di presentazioni da Figma a PowerPoint, Keynote, Google Slides e Canva con testo e forme modificabili
 
 Plugin per **Figma Slides** e **Figma Design** (nel menu: *Export to Presentation*) che esporta le slide o i frame
 per **PowerPoint, Keynote, Google Slides e Canva**. Testi, forme, tracciati, immagini e tabelle diventano oggetti

@@ -41,6 +41,7 @@ Le opzioni prendono spunto da *Pitchdeck Presentation Studio* (Hypermatic) oltre
 | Font | incorporati nel file | allegati (.zip da installare) | solo Google Fonts | allegati (.zip da caricare) |
 | Pesi intermedi dei font | esatti, se il font è incorporato; altrimenti Normale/Grassetto | con il loro nome (*Inter Medium*) | Normale/Grassetto | Normale/Grassetto, o con il loro nome se allegati |
 | Transizioni | sì, Morph compreso | sì | sì | no |
+| Caselle di testo che non vanno a capo | sì | sì | allargate (Google Slides le manderebbe a capo) | sì |
 
 "Immagine" vuol dire che quell'elemento diventa un'immagine trasparente con lo stesso aspetto, nella stessa
 posizione; il testo non diventa mai immagine per queste semplificazioni, perde solo il dettaglio che l'app non ha.

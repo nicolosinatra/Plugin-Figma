@@ -596,9 +596,21 @@ async function textEls(n: TextNode, op: number, ctx: Ctx): Promise<El[] | 'raste
   const T = mulT(ctx.inv, n.absoluteTransform);
   const wrap = n.textAutoResize !== 'WIDTH_AND_HEIGHT';
   let x0 = 0, w = n.width;
-  if (wrap && ctx.s.widenText && align !== 'just') {
-    // i font di PowerPoint/Keynote possono essere un filo più larghi: si evita che una riga vada a capo
-    const extra = n.width * 0.04 + 2;
+  // spaziatura negativa che l'app ignora: il testo diventa più largo di questa frazione
+  const lost = caps.letterSpacing ? 0 : Math.max(0, ...segs.map((s) => {
+    const ls = s.letterSpacing;
+    return -(ls.unit === 'PIXELS' ? ls.value / s.fontSize : ls.value / 100);
+  }));
+  let extra = 0;
+  if (!wrap && !caps.noWrap) {
+    // Google Slides non ha caselle che non vanno a capo: con un font sostitutivo più largo
+    // le parole finirebbero su più righe, quindi la casella si allarga molto
+    extra = n.width * 0.5 + Math.max(...segs.map((s) => s.fontSize));
+  } else if (wrap && ctx.s.widenText && align !== 'just') {
+    // i font dell'app possono essere un filo più larghi: si evita che una riga vada a capo
+    extra = n.width * (0.04 + lost) + 2;
+  }
+  if (extra) {
     w += extra;
     if (align === 'ctr') x0 = -extra / 2;
     if (align === 'r') x0 = -extra;

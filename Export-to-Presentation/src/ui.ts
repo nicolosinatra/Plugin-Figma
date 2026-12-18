@@ -253,7 +253,7 @@ function matchPreset(s: Settings) {
 const TARGET_HINT: Record<Settings['target'], string> = {
   powerpoint: 'File .pptx con testi, forme, tracciati, sfumature e ombre nativi. Metodi di fusione, sfondi sfocati, sfocature e maschere diventano immagini dall’aspetto identico.',
   keynote: 'File .pptx da aprire con Keynote (File › Apri). Come per PowerPoint, ma ombre interne, sfumature a rombo e contorni sfumati diventano immagini; i tratteggi diventano quelli di Keynote e i pesi intermedi dei font usano il loro nome (es. Inter Medium).',
-  gslides: 'File .pptx da importare in Google Slides (File › Importa slide, o caricandolo su Drive). Google Slides non ha spaziatura tra le lettere, maiuscoletto, ombre del testo né trasparenza nelle sfumature: il testo resta modificabile senza questi dettagli, le forme che li usano diventano immagini.',
+  gslides: 'File .pptx da importare in Google Slides (File › Importa slide, o caricandolo su Drive). Google Slides non ha spaziatura tra le lettere, maiuscoletto, ombre del testo né trasparenza nelle sfumature: il testo resta modificabile senza questi dettagli, le forme che li usano diventano immagini. Le caselle di testo che in Figma non vanno a capo vengono allargate, perché Google Slides le manderebbe a capo.',
   canva: 'File .pptx da caricare su Canva (Crea un progetto › Importa file). L’import di Canva è limitato: testi, rettangoli, ellissi, linee e immagini restano modificabili; tracciati, sfumature e ombre diventano immagini dall’aspetto identico. Le transizioni non vengono esportate.',
 };
 

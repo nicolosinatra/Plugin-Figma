@@ -39,13 +39,15 @@ export interface Caps {
   transitions: boolean;
   /** pesi intermedi come famiglia ("Inter Medium") per impostazione predefinita */
   weightNames: boolean;
+  /** casella di testo che non va a capo (Google Slides la fa andare a capo alla sua larghezza) */
+  noWrap: boolean;
 }
 
 export const CAPS: Record<Target, Caps> = {
-  powerpoint: { shadows: true, innerShadow: true, textEffects: true, grad: true, gradDiamond: true, gradAlpha: true, gradStroke: true, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: true, transitions: true, weightNames: false },
-  keynote: { shadows: true, innerShadow: false, textEffects: true, grad: true, gradDiamond: false, gradAlpha: true, gradStroke: false, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: false, transitions: true, weightNames: true },
-  gslides: { shadows: true, innerShadow: false, textEffects: false, grad: true, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: true, picGeom: true, letterSpacing: false, smallCaps: false, customDash: false, transitions: true, weightNames: false },
-  canva: { shadows: false, innerShadow: false, textEffects: false, grad: false, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: false, picGeom: false, letterSpacing: true, smallCaps: false, customDash: false, transitions: false, weightNames: false },
+  powerpoint: { shadows: true, innerShadow: true, textEffects: true, grad: true, gradDiamond: true, gradAlpha: true, gradStroke: true, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: true, transitions: true, weightNames: false, noWrap: true },
+  keynote: { shadows: true, innerShadow: false, textEffects: true, grad: true, gradDiamond: false, gradAlpha: true, gradStroke: false, paths: true, picGeom: true, letterSpacing: true, smallCaps: true, customDash: false, transitions: true, weightNames: true, noWrap: true },
+  gslides: { shadows: true, innerShadow: false, textEffects: false, grad: true, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: true, picGeom: true, letterSpacing: false, smallCaps: false, customDash: false, transitions: true, weightNames: false, noWrap: false },
+  canva: { shadows: false, innerShadow: false, textEffects: false, grad: false, gradDiamond: false, gradAlpha: false, gradStroke: false, paths: false, picGeom: false, letterSpacing: true, smallCaps: false, customDash: false, transitions: false, weightNames: false, noWrap: true },
 };
 
 export const TARGET_NAME: Record<Target, string> = { powerpoint: 'PowerPoint', keynote: 'Keynote', gslides: 'Google Slides', canva: 'Canva' };
